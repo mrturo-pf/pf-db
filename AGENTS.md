@@ -55,8 +55,8 @@ contract. Consumers should prefer documented service APIs when one exists.
 
 | Microservice | Domain | Connection env var | Repo |
 |---|---|---|---|
-| `pf-svc-reference` | financial rates | `PF_DATABASE_URL` | `../pf-svc-reference` |
-| `pf-svc-income` | payroll | `PF_DATABASE_URL` | `../pf-svc-income` |
+| `pf-svc-reference` | financial rates | `PF_SVC_REFERENCE_DATABASE_URL` | `../pf-svc-reference` |
+| `pf-svc-income` | payroll | `PF_SVC_INCOME_DATABASE_URL` | `../pf-svc-income` |
 
 Both services connect to the same PostgreSQL instance managed by this repo.
 Each keeps its own SQLAlchemy ORM models and repositories — no ORM code lives here.
