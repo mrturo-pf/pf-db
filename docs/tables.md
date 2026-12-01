@@ -49,7 +49,7 @@ postgresql+asyncpg://pf_db:pf_db@localhost:5432/pf_db
 ```
 
 **Production:**
-Set via `PF_DATABASE_URL` in Secret Manager, injected into Cloud Run services at runtime.
+Set via the service-specific database secret in Secret Manager, injected into Cloud Run at runtime (`PF_SVC_REFERENCE_DATABASE_URL` or `PF_SVC_INCOME_DATABASE_URL`).
 
 Each consuming microservice sets its own env-var prefix for the connection string.
 
