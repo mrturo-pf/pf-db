@@ -1,6 +1,6 @@
 # Tables Reference
 
-Complete documentation of the 20 tables managed by pf-db, including ownership, relationships, and connection details.
+Complete documentation of the 26 tables managed by pf-db, including ownership, relationships, and connection details.
 
 **Source of truth:** every schema block below is copied verbatim from
 [`db/01_schema.sql`](../db/01_schema.sql). If this file and `01_schema.sql` ever
@@ -9,9 +9,14 @@ around.
 
 ## Overview
 
-pf-db manages **20 tables** across two domains:
+pf-db manages **26 tables** across three domains:
 - **Financial rates:** 5 tables (owned by pf-svc-reference)
 - **Payroll:** 15 tables + 1 materialized view (owned by pf-svc-income)
+- **Identity and workspaces:** 6 tables (owned by pf-svc-user; created by migration `0026`)
+
+The six `USR_` tables are created by Alembic migration `0026` and are intentionally
+not included in `db/01_schema.sql`, which remains the idempotent local baseline for the
+legacy financial schema. Apply migrations for the complete catalog.
 
 Payroll models a **single person's own payroll across one or more employers** over
 time, not a multi-employee company payroll system -- `INC_PAYROLL` has no
@@ -40,6 +45,7 @@ Ownership means: only the microservices that own a domain **write** to those tab
 |---|---|---|
 | `REF_RATE_UNIT`, `REF_RATE_VALUE`, `REF_ECON_INDEX`, `REF_TAX_BRCKT`, `REF_EXPORT_JOB` | Financial rates | [pf-svc-reference](https://github.com/mrturo-pf/pf-svc-reference) | pf-svc-income reads via HTTP API (never direct SQL) |
 | All others (15 tables + 1 view) | Payroll | [pf-svc-income](https://github.com/mrturo-pf/pf-svc-income) | Exclusive write access |
+| `USR_USER`, `USR_WORKSPACE`, `USR_WORKSPACE_MEMBER`, `USR_WORKSPACE_INVITATION`, `USR_REGISTRATION_ALLOWLIST`, `USR_IDENTITY_ACTION_OUTBOX` | Identity and workspaces | `pf-svc-user` | Exclusive write access |
 
 ## Connection string
 
