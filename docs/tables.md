@@ -47,6 +47,31 @@ Ownership means: only the microservices that own a domain **write** to those tab
 | All others (15 tables + 1 view) | Payroll | [pf-svc-income](https://github.com/mrturo-pf/pf-svc-income) | Exclusive write access |
 | `USR_USER`, `USR_WORKSPACE`, `USR_WORKSPACE_MEMBER`, `USR_WORKSPACE_INVITATION`, `USR_REGISTRATION_ALLOWLIST`, `USR_IDENTITY_ACTION_OUTBOX` | Identity and workspaces | `pf-svc-user` | Exclusive write access |
 
+## Income ownership expansion (`0027`)
+
+Migration `0027` adds nullable `USER_ID` references to the user-owned income entities:
+
+- `INC_EMPLOYER`
+- `INC_EMP_CONT`
+- `INC_PENS_PLAN`
+- `INC_HLTH_PLAN`
+- `INC_COMP_PLAN`
+- `INC_PAY_CONCEPT`
+- `INC_PAYROLL`
+- `INC_PAY_PRD_HLTH`
+- `INC_PAY_PRD_COMP`
+- `INC_PAY_ITEM`
+- `INC_PAY_PDF_TEMPLATE`
+
+Each column references `USR_USER(id)` with `ON DELETE RESTRICT` and has a lookup index.
+The columns remain nullable during legacy-owner login, backfill, cutover, and observation.
+The global income catalogs (`INC_PENS_INST`, `INC_HLTH_INST`, `INC_CNTRB_CAP`, and
+`INC_COMP_PROV`) remain shared reference data. Plan tables and payroll concepts are
+user-owned because their validity, costs, and liquidation items are personal configuration.
+A later migration will add `NOT NULL` and final rollout constraints after every row has a
+verified owner. The guarded operational backfill is
+[`scripts/backfill_income_owner.py`](../scripts/backfill_income_owner.py).
+
 ## Connection string
 
 **Local:**
