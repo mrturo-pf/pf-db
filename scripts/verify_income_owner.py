@@ -22,7 +22,6 @@ _OWNED_TABLES: tuple[str, ...] = (
     "INC_PENS_PLAN",
     "INC_HLTH_PLAN",
     "INC_COMP_PLAN",
-    "INC_PAY_CONCEPT",
     "INC_PAYROLL",
     "INC_PAY_PRD_HLTH",
     "INC_PAY_PRD_COMP",
