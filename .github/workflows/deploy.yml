@@ -188,10 +188,15 @@ jobs:
           psql "$PSQL_URL" --set ON_ERROR_STOP=1 -f db/02_seed_base.sql
 
       - name: Seed real data (production)
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          github.event_name == 'push' &&
+          vars.PF_ENABLE_PRODUCTION_REAL_SEED == 'true'
         env:
           DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
         run: |
+          # The real seed contains user-owned income rows. Keep it disabled by
+          # default until an explicit owner-aware seed/backfill contract exists.
           PSQL_URL="${DATABASE_URL/postgresql+asyncpg/postgresql}"
           PSQL_URL="${PSQL_URL/ssl=require/sslmode=require}"
           psql "$PSQL_URL" --set ON_ERROR_STOP=1 -f db/04_seed_real.sql
