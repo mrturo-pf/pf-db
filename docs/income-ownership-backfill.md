@@ -8,13 +8,8 @@ This checklist is required before the production income backfill in Neon.
 2. Capture the verified token `sub` claim locally as the canonical UID.
 3. Never derive or invent a UID from email, local database IDs, or test fixtures.
 
-Current local bootstrap evidence (not production data):
-
-```text
-UID: e1mEI3iw50VwdHcmXuwkmx0Ayk33
-Email: arturo.amb89@gmail.com
-email_verified: true
-```
+No canonical UID or email is stored in this repository. The authorized operator must
+resolve both locally during the rollout and keep them out of Git, logs, and shared evidence.
 
 ## Gate 2: Neon `USR_USER` verification
 
@@ -24,8 +19,8 @@ Using the dedicated Neon/runtime identity and `pf-svc-user` JIT path:
 2. If exactly one active row exists, record its local `USR_USER.id` and continue.
 3. If no row exists, provision it through `pf-svc-user`; do not insert a guessed UID manually.
 4. Abort on duplicates or a disabled row.
-5. Record the verification result, timestamp, canonical UID, email, and local user ID in the
-   rollout evidence. Do not record tokens or client secrets.
+5. Record only sanitized verification status, timestamp, and local user ID in the rollout
+   evidence. Do not record the canonical UID, email, tokens, or client secrets.
 
 Verification query for an authorized operator:
 
