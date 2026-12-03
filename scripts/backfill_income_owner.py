@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Iterable
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import asyncpg
 
@@ -32,18 +33,23 @@ _OWNED_TABLES: tuple[str, ...] = (
 )
 
 
-def _required_environment() -> tuple[str, str]:
-    """Read required settings and normalize SQLAlchemy's asyncpg URL."""
+def _required_environment() -> tuple[str, str, bool]:
+    """Read required settings and normalize the Neon URL for asyncpg."""
     database_url = os.getenv("DATABASE_URL")
     owner_uid = os.getenv("LEGACY_OWNER_UID")
     if not database_url:
         raise RuntimeError("DATABASE_URL is required")
     if not owner_uid:
         raise RuntimeError("LEGACY_OWNER_UID is required; never invent an identity UID")
-    database_url = database_url.replace(
-        "postgresql+asyncpg://", "postgresql://", 1
+    database_url = database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    parsed_url = urlsplit(database_url)
+    query = dict(parse_qsl(parsed_url.query, keep_blank_values=True))
+    sslmode = query.pop("sslmode", None)
+    query.pop("channel_binding", None)
+    database_url = urlunsplit(
+        parsed_url._replace(query=urlencode(query))
     )
-    return database_url, owner_uid
+    return database_url, owner_uid, sslmode != "disable"
 
 
 def _validate_table_names(table_names: Iterable[str]) -> None:
@@ -54,9 +60,9 @@ def _validate_table_names(table_names: Iterable[str]) -> None:
 
 async def backfill() -> dict[str, int]:
     """Assign NULL income ownership to the one verified legacy owner."""
-    database_url, owner_uid = _required_environment()
+    database_url, owner_uid, ssl_required = _required_environment()
     _validate_table_names(_OWNED_TABLES)
-    connection = await asyncpg.connect(database_url)
+    connection = await asyncpg.connect(database_url, ssl=ssl_required)
     try:
         async with connection.transaction():
             user_rows = await connection.fetch(
