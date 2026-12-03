@@ -40,10 +40,15 @@ def _database_url() -> str:
             "DATABASE_URL environment variable is not set. "
             "Copy .env.example to .env and set the value."
         )
-    # asyncpg does not accept channel_binding as a connect() kwarg; remove it.
+    # asyncpg does not accept sslmode or channel_binding as connect() kwargs.
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
     parsed = urlparse(url)
-    qs = {k: v[0] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()
-          if k != "channel_binding"}
+    qs = {
+        k: v[0]
+        for k, v in parse_qs(parsed.query, keep_blank_values=True).items()
+        if k not in {"sslmode", "channel_binding"}
+    }
     return urlunparse(parsed._replace(query=urlencode(qs)))
 
 
@@ -72,11 +77,9 @@ def do_run_migrations(connection: object) -> None:
 async def run_migrations_online() -> None:
     """Run migrations in online mode."""
     url = _database_url()
-    # asyncpg attempts SSL negotiation by default; containers without SSL support
-    # cause a silent timeout. Explicitly disable SSL when the URL does not
-    # configure it (e.g. local dev). Neon/production URLs carry ssl=require.
-    has_ssl = bool(parse_qs(urlparse(url).query).get("ssl"))
-    connect_args = {} if has_ssl else {"ssl": False}
+    # asyncpg needs an explicit boolean for TLS after URL normalization.
+    sslmode = parse_qs(urlparse(os.environ["DATABASE_URL"]).query).get("sslmode", [None])[0]
+    connect_args = {"ssl": sslmode != "disable"} if sslmode is not None else {}
     connectable = create_async_engine(url, connect_args=connect_args)
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
