@@ -167,7 +167,7 @@ Installed automatically by `make install` via `git config core.hooksPath .githoo
 
 ### Environment variables
 
-See [Connection](README.md#connection) in README.md for the default `DATABASE_URL`.
+See [Configure environment](docs/getting-started.md#step-3-configure-environment) for the default `DATABASE_URL`.
 
 | Variable | Default | Purpose |
 |---|---|---|
