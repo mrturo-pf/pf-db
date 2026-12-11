@@ -93,9 +93,12 @@ but all review conversations must be resolved before merge. Validate migrations
 locally and in CI before merging; production migration execution remains a
 separate controlled operation.
 
+## Language policy
 
-- All code, identifiers, comments, docstrings, and migration files: English
-- Exception: preserve official Chilean regulatory terms/SQL literals/seed data in original language only when translation alters meaning
+Follow the root [language rule](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#shared-rules): English for code, identifiers, comments,
+and documentation, including migration files (official Chilean regulatory terms,
+SQL literals, and seed data may stay in Spanish when translation would change their
+meaning).
 
 ## Code style
 
@@ -231,12 +234,6 @@ Quick reference:
 
 ## Versioning
 
-- SemVer; Conventional Commits (English).
-- Never autonomously commit, push branches, create issues, or open PRs — requires
-  explicit user command.
-- Before pushing, inspect the target workflow and cancel only older active runs for
-  the same repository, branch, and workflow. Verify cancellation, then monitor the
-  new run by exact SHA or run ID. Manual deployment approval requires explicit user
-  authorization.
-- If `gh`/GitHub is unreachable, retry a couple of times and stop; never assume an
-  operation succeeded.
+Follow the root [shared rules](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#shared-rules) (SemVer, English Conventional Commits, no
+autonomous commit/push/PR/issue) and [GitHub and network operations](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#github-and-network-operations)
+(post-push monitoring and network resilience).
