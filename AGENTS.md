@@ -1,14 +1,14 @@
 # AGENTS.md — pf-db
 
-PostgreSQL schema and Alembic migrations for the PF (Personal Finances) ecosystem. **This repo owns DDL and migrations only** — no application code, no HTTP API, no ORM models.
+Ecosystem rules are defined once in the root
+[`AGENTS.md`](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md); this file adds
+only what is specific to `pf-db`.
 
 ## Scope
 
-This file governs implementation, testing, documentation, and operations inside
-`pf-db`. Ecosystem ownership boundaries and cross-repository coordination are defined
-in the root [`AGENTS.md`](../../AGENTS.md). This file owns the schema-specific details.
+PostgreSQL schema and Alembic migrations for the PF (Personal Finances) ecosystem. **This repo owns DDL and migrations only** — no application code, no HTTP API, no ORM models.
 
-## Purpose
+### Purpose
 
 `pf-db` is the single source of truth for all PostgreSQL database objects shared across the PF ecosystem microservices. All consuming microservices connect to the same PostgreSQL instance; each microservice keeps its own SQLAlchemy models and repositories.
 
@@ -32,7 +32,54 @@ pf-db/
 └── pyproject.toml
 ```
 
-## Table ownership
+## Architecture
+
+### Design principles
+
+- Idempotent migrations: all DDL uses `CREATE ... IF NOT EXISTS` or equivalent patterns
+- Idempotent seeds: all `INSERT` use `ON CONFLICT DO UPDATE` or `ON CONFLICT DO NOTHING`
+- Hand-written SQL only — no autogenerate (`target_metadata = None`)
+- Always provide `downgrade()` — never leave it as `pass`
+- Monetary/rate columns: `NUMERIC` only, never `FLOAT`
+- Migrations before traffic: Cloud Run Job applies `alembic upgrade head` before services receive requests
+- **Cloud cost is always the priority in cloud decisions**: cheapest viable option first.
+  This is why migrations run as an on-demand Cloud Run **Job** (pay only while it runs)
+  instead of an always-on service. Any future infra addition here must justify its cost
+  vs. the on-demand alternative — see [`docs/ci.md`](docs/ci.md#invariants-never-violate).
+
+### Local vs production schema application
+
+| Context | Method |
+|---|---|
+| Local dev | `make schema-apply` (runs `db/01_schema.sql` via `docker exec psql`) |
+| CI | `make migrate` → `alembic upgrade head` (requires DB access) |
+| Production (Cloud Run) | Cloud Run Job: `alembic upgrade head` from the pf-db image |
+
+The `db/01_schema.sql` file is **idempotent DDL** for human reference and local bootstrapping.
+Alembic migration files are the **authoritative source of truth** for production and CI.
+
+## Invariants
+
+### CLI policy
+
+Do not implement, add, restore, or expand any product-facing CLI command in `pf-db`. Existing development, migration, deployment, and automation commands such as `make` and repository scripts may still be used unless explicitly prohibited. Use migrations, Make targets, and existing automation instead. Any exception requires explicit user approval first.
+
+### Invariants (never violate)
+
+1. **Migrations before traffic** — any Cloud Run deployment that consumes this DB must run
+   `alembic upgrade head` before serving traffic. The Cloud Run Job pattern is the reference.
+2. **No application code** — this repo has no `src/`, no FastAPI routes, no business logic.
+   ORM models live in the consuming microservices.
+3. **No autogenerate** — `target_metadata = None` in `alembic/env.py`. Migrations are hand-written raw SQL.
+4. **Idempotent seeds** — all `INSERT` statements in `db/02_seed_base.sql` use `ON CONFLICT DO UPDATE`
+   or `ON CONFLICT DO NOTHING`. Running seeds multiple times must be safe.
+5. **No float columns** — all monetary/rate columns use `NUMERIC`. Never `FLOAT`.
+6. **Schema-apply is local only** — `db/01_schema.sql` is never applied in CI or production.
+   Alembic is the production path.
+
+## Contracts
+
+### Table ownership
 
 Current tables follow the `REF_*` (pf-svc-reference) / `INC_*` (pf-svc-income) naming convention
 introduced by the production schema migration (uppercase, service prefix, maximum 30 ASCII
@@ -51,7 +98,7 @@ Ownership means: only the microservices that own a domain write to those tables.
 Any microservice may read shared tables when required by an approved integration
 contract. Consumers should prefer documented service APIs when one exists.
 
-## Consuming microservices
+### Consuming microservices
 
 | Microservice | Domain | Connection env var | Repo |
 |---|---|---|---|
@@ -61,7 +108,7 @@ contract. Consumers should prefer documented service APIs when one exists.
 Both services connect to the same PostgreSQL instance managed by this repo.
 Each keeps its own SQLAlchemy ORM models and repositories — no ORM code lives here.
 
-## Service database identity policy
+### Service database identity policy
 
 `pf-db` owns the database role and grant contract consumed by `pf-svc-reference` and
 `pf-svc-income`. Every service must have its own login user/role with explicit,
@@ -84,65 +131,16 @@ service compatibility checks. A service must never receive broader access as a
 local workaround; changes to the matrix require explicit approval and
 coordination with the affected service repository.
 
-## Repository contribution workflow
+## Development
 
-Work on a dedicated branch and submit every change through a pull request targeting
-`main`. Direct pushes, force-pushes, and deletion of `main` are blocked. This
-single-maintainer repository does not currently require an additional approval,
-but all review conversations must be resolved before merge. Validate migrations
-locally and in CI before merging; production migration execution remains a
-separate controlled operation.
-
-## Language policy
-
-Follow the root [language rule](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#shared-rules): English for code, identifiers, comments,
-and documentation, including migration files (official Chilean regulatory terms,
-SQL literals, and seed data may stay in Spanish when translation would change their
-meaning).
-
-## Code style
+### Code style
 
 - ruff: `extend-select = ["D", "E", "W", "UP"]`, `pep257` convention
 - Docstrings required for `alembic/env.py` and migration files
 - PEPs: 484 (type hints), 498 (f-strings), 621 (pyproject.toml)
 - Never use `print` — use alembic logger if needed
 
-## Design principles
-
-- Idempotent migrations: all DDL uses `CREATE ... IF NOT EXISTS` or equivalent patterns
-- Idempotent seeds: all `INSERT` use `ON CONFLICT DO UPDATE` or `ON CONFLICT DO NOTHING`
-- Hand-written SQL only — no autogenerate (`target_metadata = None`)
-- Always provide `downgrade()` — never leave it as `pass`
-- Monetary/rate columns: `NUMERIC` only, never `FLOAT`
-- Migrations before traffic: Cloud Run Job applies `alembic upgrade head` before services receive requests
-- **Cloud cost is always the priority in cloud decisions**: cheapest viable option first.
-  This is why migrations run as an on-demand Cloud Run **Job** (pay only while it runs)
-  instead of an always-on service. Any future infra addition here must justify its cost
-  vs. the on-demand alternative — see [`docs/ci.md`](docs/ci.md#invariants-never-violate).
-
-## Migration TDD
-
-Develop database changes with test-first executable schema assertions. Before or alongside the migration, define checks for the expected upgrade behavior, schema objects, constraints, indexes, data invariants, and compatibility with consuming services.
-
-Every migration must validate:
-
-- upgrade from the previous revision;
-- downgrade to the previous revision;
-- idempotency where applicable;
-- schema and data invariants;
-- consumer compatibility when shared objects change.
-
-This is the database-specific form of the ecosystem's TDD policy; a migration does not need artificial unit tests when an executable migration/schema check is the meaningful test.
-
-## CLI policy
-
-Do not implement, add, restore, or expand any product-facing CLI command in `pf-db`. Existing development, migration, deployment, and automation commands such as `make` and repository scripts may still be used unless explicitly prohibited. Use migrations, Make targets, and existing automation instead. Any exception requires explicit user approval first.
-
-
-Before any `gh` command, including read-only ones, clear HTTP(S) proxy environment
-variables in the same shell (`unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy`).
-See the root [GitHub and network operations](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#github-and-network-operations) rules.
-
+### Development commands
 
 See [`docs/development.md`](docs/development.md) for the complete development workflow:
 - Database commands (local-up, db-reset, adminer-up, etc.)
@@ -159,7 +157,7 @@ make migrate               # alembic upgrade head
 make check                 # lint + migration-check
 ```
 
-## Git hooks
+### Git hooks
 
 Installed automatically by `make install` via `git config core.hooksPath .githooks`:
 
@@ -167,9 +165,9 @@ Installed automatically by `make install` via `git config core.hooksPath .githoo
 |---|---|---|
 | `pre-commit` | lint | `git commit --no-verify` |
 
-## Environment variables
+### Environment variables
 
-See [Connection](README.md#connection) in README.md for the default `DATABASE_URL`.
+See [Configure environment](docs/getting-started.md#step-3-configure-environment) for the default `DATABASE_URL`.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -177,18 +175,7 @@ See [Connection](README.md#connection) in README.md for the default `DATABASE_UR
 | `PF_DB_PORT` | `5432` | Host port exposed by docker-compose |
 | `PIP_ARTIFACTORY` | *(unset)* | Pip index URL for `make install`/`reinstall`; set to Corporative Artifactory URL when on VPN |
 
-## Local vs production schema application
-
-| Context | Method |
-|---|---|
-| Local dev | `make schema-apply` (runs `db/01_schema.sql` via `docker exec psql`) |
-| CI | `make migrate` → `alembic upgrade head` (requires DB access) |
-| Production (Cloud Run) | Cloud Run Job: `alembic upgrade head` from the pf-db image |
-
-The `db/01_schema.sql` file is **idempotent DDL** for human reference and local bootstrapping.
-Alembic migration files are the **authoritative source of truth** for production and CI.
-
-## Adding a migration
+### Adding a migration
 
 See [`docs/migrations.md`](docs/migrations.md) for the complete migration guide:
 - Creating a new migration (step-by-step)
@@ -205,20 +192,23 @@ Quick reference:
 4. Run `make migrate` to apply; `make rollback` to verify downgrade
 5. Run `make check` - must pass clean before committing
 
-## Invariants (never violate)
+## Validation
 
-1. **Migrations before traffic** — any Cloud Run deployment that consumes this DB must run
-   `alembic upgrade head` before serving traffic. The Cloud Run Job pattern is the reference.
-2. **No application code** — this repo has no `src/`, no FastAPI routes, no business logic.
-   ORM models live in the consuming microservices.
-3. **No autogenerate** — `target_metadata = None` in `alembic/env.py`. Migrations are hand-written raw SQL.
-4. **Idempotent seeds** — all `INSERT` statements in `db/02_seed_base.sql` use `ON CONFLICT DO UPDATE`
-   or `ON CONFLICT DO NOTHING`. Running seeds multiple times must be safe.
-5. **No float columns** — all monetary/rate columns use `NUMERIC`. Never `FLOAT`.
-6. **Schema-apply is local only** — `db/01_schema.sql` is never applied in CI or production.
-   Alembic is the production path.
+### Migration TDD
 
-## CI
+Develop database changes with test-first executable schema assertions. Before or alongside the migration, define checks for the expected upgrade behavior, schema objects, constraints, indexes, data invariants, and compatibility with consuming services.
+
+Every migration must validate:
+
+- upgrade from the previous revision;
+- downgrade to the previous revision;
+- idempotency where applicable;
+- schema and data invariants;
+- consumer compatibility when shared objects change.
+
+This is the database-specific form of the ecosystem's TDD policy; a migration does not need artificial unit tests when an executable migration/schema check is the meaningful test.
+
+### CI
 
 See [`docs/ci.md`](docs/ci.md) for the complete CI guide:
 - Pipeline structure (test job and automatic post-merge migration)
@@ -232,7 +222,25 @@ Quick reference:
 - **Every PR:** `alembic upgrade head` + `alembic check` against fresh postgres:16
 - **Production:** A merge to protected `main` triggers the Cloud Run Job, which applies migrations before services start
 
-## Versioning
+## Workflow
+
+### Repository contribution workflow
+
+Work on a dedicated branch and submit every change through a pull request targeting
+`main`. Direct pushes, force-pushes, and deletion of `main` are blocked. This
+single-maintainer repository does not currently require an additional approval,
+but all review conversations must be resolved before merge. Validate migrations
+locally and in CI before merging; production migration execution remains a
+separate controlled operation.
+
+### Language policy
+
+Follow the root [language rule](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#shared-rules): English for code, identifiers, comments,
+and documentation, including migration files (official Chilean regulatory terms,
+SQL literals, and seed data may stay in Spanish when translation would change their
+meaning).
+
+### Versioning
 
 Follow the root [shared rules](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#shared-rules) (SemVer, English Conventional Commits, no
 autonomous commit/push/PR/issue) and [GitHub and network operations](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#github-and-network-operations)
