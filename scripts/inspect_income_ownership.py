@@ -1,4 +1,4 @@
-"""Read-only, sanitized inventory for the IMP-022 income ownership cutover.
+"""Read-only, sanitized inventory for income ownership cutover.
 
 Required environment:
 
