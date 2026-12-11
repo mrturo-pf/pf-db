@@ -136,14 +136,9 @@ This is the database-specific form of the ecosystem's TDD policy; a migration do
 Do not implement, add, restore, or expand any product-facing CLI command in `pf-db`. Existing development, migration, deployment, and automation commands such as `make` and repository scripts may still be used unless explicitly prohibited. Use migrations, Make targets, and existing automation instead. Any exception requires explicit user approval first.
 
 
-Before any interaction with GitHub using `gh`, including read-only commands, run
-`unset-proxies` or:
-
-```bash
-source "$HOME/Documents/scripts/unset_proxies.sh"
-```
-
-Only then run `gh`. This applies to every `gh` command in this repository.
+Before any `gh` command, including read-only ones, clear HTTP(S) proxy environment
+variables in the same shell (`unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy`).
+See the root [GitHub and network operations](https://github.com/mrturo-pf/pf-base/blob/main/AGENTS.md#github-and-network-operations) rules.
 
 
 See [`docs/development.md`](docs/development.md) for the complete development workflow:

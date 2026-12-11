@@ -16,7 +16,7 @@
 # Usage with the VPN disconnected and proxies unset:
 #   set -a; source secrets/neon.env; set +a
 #   ./scripts/repair_pf_svc_user_runtime_role.sh repair
-#   unset-proxies
+#   unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
 #   GCP_PROJECT_ID=coreassistant-474022 \
 #     ./scripts/repair_pf_svc_user_runtime_role.sh publish
 
