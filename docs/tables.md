@@ -14,9 +14,10 @@ pf-db manages **26 tables** across three domains:
 - **Payroll:** 15 tables + 1 materialized view (owned by pf-svc-income)
 - **Identity and workspaces:** 6 tables (owned by pf-svc-user; created by migration `0026`)
 
-The six `USR_` tables are created by Alembic migration `0026` and are intentionally
-not included in `db/01_schema.sql`, which remains the idempotent local baseline for the
-legacy financial schema. Apply migrations for the complete catalog.
+The six `USR_` tables are created by Alembic migration `0026` and are mirrored in
+`db/01_schema.sql` (section 0), together with the `USER_ID` ownership columns added by
+migrations `0027`/`0028`/`0029`. `db/01_schema.sql` reflects the schema at the latest
+migration head; Alembic remains authoritative for production and CI.
 
 Payroll models a **single person's own payroll across one or more employers** over
 time, not a multi-employee company payroll system -- `INC_PAYROLL` has no
@@ -29,7 +30,7 @@ New and renamed schema objects follow the `pf-db` identifier policy:
 - PostgreSQL's technical ceiling is **63 UTF-8 bytes** for every identifier;
 - table and materialized-view business names use at most **30 ASCII characters**;
 - table/materialized-view names are uppercase and use an explicit service prefix:
-  `REF_` or `INC_`;
+  `REF_`, `INC_`, or `USR_`;
 - sequences, indexes, constraints, schemas, and other auxiliary identifiers must
   remain below 63 bytes and use explicit deterministic names;
 - migrations must never rely on PostgreSQL's automatic identifier truncation;
@@ -47,30 +48,31 @@ Ownership means: only the microservices that own a domain **write** to those tab
 | All others (15 tables + 1 view) | Payroll | [pf-svc-income](https://github.com/mrturo-pf/pf-svc-income) | Exclusive write access |
 | `USR_USER`, `USR_WORKSPACE`, `USR_WORKSPACE_MEMBER`, `USR_WORKSPACE_INVITATION`, `USR_REGISTRATION_ALLOWLIST`, `USR_IDENTITY_ACTION_OUTBOX` | Identity and workspaces | `pf-svc-user` | Exclusive write access |
 
-## Income ownership expansion (`0027`)
+## Income ownership (`0027`, `0028`, `0029`)
 
-Migration `0027` adds nullable `USER_ID` references to the user-owned income entities:
+The user-owned income entities carry `"USER_ID" BIGINT NOT NULL` referencing
+`USR_USER(id)` with `ON DELETE RESTRICT` (`fk_<table>_user_id`) and a lookup index
+(`idx_<table>_user_id`). Migration `0027` added the nullable column, FK, and index;
+migration `0028` enforced `NOT NULL` after the owner backfill. Owned tables:
 
 - `INC_EMPLOYER`
 - `INC_EMP_CONT`
 - `INC_PENS_PLAN`
 - `INC_HLTH_PLAN`
 - `INC_COMP_PLAN`
-- `INC_PAY_CONCEPT`
 - `INC_PAYROLL`
 - `INC_PAY_PRD_HLTH`
 - `INC_PAY_PRD_COMP`
 - `INC_PAY_ITEM`
 - `INC_PAY_PDF_TEMPLATE`
 
-Each column references `USR_USER(id)` with `ON DELETE RESTRICT` and has a lookup index.
-The columns remain nullable during legacy-owner login, backfill, cutover, and observation.
-The global income catalogs (`INC_PENS_INST`, `INC_HLTH_INST`, `INC_CNTRB_CAP`, and
-`INC_COMP_PROV`) remain shared reference data. Plan tables and payroll concepts are
-user-owned because their validity, costs, and liquidation items are personal configuration.
-A later migration will add `NOT NULL` and final rollout constraints after every row has a
-verified owner. The guarded operational backfill is
-[`scripts/backfill_income_owner.py`](../scripts/backfill_income_owner.py).
+`INC_PAY_CONCEPT` is a shared seeded catalog: migration `0029` removed the
+`USER_ID` column, FK, and index from it. The global income catalogs (`INC_PENS_INST`,
+`INC_HLTH_INST`, `INC_CNTRB_CAP`, `INC_COMP_PROV`, and `INC_PAY_CONCEPT`) remain shared
+reference data. Plan tables are user-owned because their validity and costs are personal
+configuration. `db/01_schema.sql` places `USER_ID` as the first column of these tables;
+migrations append it last (column order is the only difference). The guarded operational
+backfill is [`scripts/backfill_income_owner.py`](../scripts/backfill_income_owner.py).
 
 ## Connection string
 
@@ -92,8 +94,8 @@ see [`development.md`](development.md) for the Make targets that run them:
 | File | Purpose | Idempotency |
 |---|---|---|
 | `db/02_seed_base.sql` | Authoritative catalog rows (currencies, institutions, contribution caps, concepts) safe for **every** environment. Upserts, then deletes any row not in the file -- a FK-referenced row about to be deleted rolls back the whole transaction instead of silently orphaning children. | Full upsert + prune |
-| `db/03_seed_test.sql` | Non-production fixtures: one zero-value pension/health plan per institution (so tests have *something* to reference), plus a few fake complementary-insurance providers/plans. | Insert-if-not-exists, no prune |
-| `db/04_seed_real.sql` | Real/production-like data: actual AFP PlanVital commission rate, actual ESENCIAL health plan tiers (Base/GES/Adicionales), real historical contribution caps by year, and three real employers (`DALT-CONSULTORES`, `CLINICA-ALEMANA`, `WALMART-CHILE`). | Insert-if-not-exists / upsert, no prune |
+| `db/03_seed_test.sql` | Non-production fixtures: a synthetic `USR_USER` owner (`test-user@example.invalid`), one zero-value pension/health plan per institution owned by it (so tests have *something* to reference), plus a few fake complementary-insurance providers/plans. | Insert-if-not-exists, no prune |
+| `db/04_seed_real.sql` | **Not owner-aware (disabled in production by default; loads only against a pre-ownership schema).** Real/production-like data: actual AFP PlanVital commission rate, actual ESENCIAL health plan tiers (Base/GES/Adicionales), real historical contribution caps by year, and three real employers (`DALT-CONSULTORES`, `CLINICA-ALEMANA`, `WALMART-CHILE`). | Insert-if-not-exists / upsert, no prune |
 
 ## Financial rates tables (5 tables)
 
@@ -356,6 +358,8 @@ institution's `mandatory_rate`).
 **Schema:**
 ```sql
 CREATE TABLE "INC_PENS_PLAN" (
+    "USER_ID" BIGINT NOT NULL
+        CONSTRAINT fk_inc_pens_plan_user_id REFERENCES "USR_USER"(id) ON DELETE RESTRICT,
     id              BIGSERIAL    PRIMARY KEY,
     institution_id  BIGINT       NOT NULL REFERENCES "INC_PENS_INST"(id),
     valid_from      DATE         NOT NULL,
@@ -393,6 +397,8 @@ the period when a plan starts or ends mid-month.
 **Schema:**
 ```sql
 CREATE TABLE "INC_HLTH_PLAN" (
+    "USER_ID" BIGINT NOT NULL
+        CONSTRAINT fk_inc_hlth_plan_user_id REFERENCES "USR_USER"(id) ON DELETE RESTRICT,
     id             BIGSERIAL     PRIMARY KEY,
     institution_id BIGINT        NOT NULL REFERENCES "INC_HLTH_INST"(id),
     valid_from     DATE          NOT NULL,
@@ -488,6 +494,8 @@ be a fixed CLP amount, a fixed UF amount, or a percentage of the taxable base.
 **Schema:**
 ```sql
 CREATE TABLE "INC_COMP_PLAN" (
+    "USER_ID" BIGINT NOT NULL
+        CONSTRAINT fk_inc_comp_plan_user_id REFERENCES "USR_USER"(id) ON DELETE RESTRICT,
     id            BIGSERIAL                         PRIMARY KEY,
     provider_id   BIGINT                            NOT NULL
         REFERENCES "INC_COMP_PROV"(id),
@@ -524,6 +532,8 @@ supplied directly.
 **Schema:**
 ```sql
 CREATE TABLE "INC_EMPLOYER" (
+    "USER_ID" BIGINT NOT NULL
+        CONSTRAINT fk_inc_employer_user_id REFERENCES "USR_USER"(id) ON DELETE RESTRICT,
     id                                       BIGSERIAL                  PRIMARY KEY,
     name                                     VARCHAR(120)               NOT NULL UNIQUE,
     tax_id                                   VARCHAR(32),
@@ -579,6 +589,8 @@ intervals may not overlap globally, including across different employers.
 **Schema:**
 ```sql
 CREATE TABLE "INC_EMP_CONT" (
+    "USER_ID" BIGINT NOT NULL
+        CONSTRAINT fk_inc_emp_cont_user_id REFERENCES "USR_USER"(id) ON DELETE RESTRICT,
     id            BIGSERIAL PRIMARY KEY,
     employer_id   BIGINT NOT NULL REFERENCES "INC_EMPLOYER"(id),
     started_at    DATE NOT NULL,
@@ -617,6 +629,8 @@ this table tracks one person's own payroll, not a multi-employee company payroll
 **Schema:**
 ```sql
 CREATE TABLE "INC_PAYROLL" (
+    "USER_ID" BIGINT NOT NULL
+        CONSTRAINT fk_inc_payroll_user_id REFERENCES "USR_USER"(id) ON DELETE RESTRICT,
     id                       BIGSERIAL                NOT NULL PRIMARY KEY,
     employer_id              BIGINT                   NOT NULL REFERENCES "INC_EMPLOYER"(id),
     accrual_year              SMALLINT                 NOT NULL,
@@ -650,6 +664,8 @@ at once (e.g. `Base` + `GES` + `Adicionales`, see `INC_HLTH_PLAN` above).
 **Schema:**
 ```sql
 CREATE TABLE "INC_PAY_PRD_HLTH" (
+    "USER_ID" BIGINT NOT NULL
+        CONSTRAINT fk_inc_pay_prd_hlth_user_id REFERENCES "USR_USER"(id) ON DELETE RESTRICT,
     payroll_id      BIGINT NOT NULL REFERENCES "INC_PAYROLL"(id) ON DELETE CASCADE,
     health_plan_id BIGINT NOT NULL REFERENCES "INC_HLTH_PLAN"(id),
     PRIMARY KEY (payroll_id, health_plan_id)
@@ -671,6 +687,8 @@ Composite primary key, same shape as `INC_PAY_PRD_HLTH`.
 **Schema:**
 ```sql
 CREATE TABLE "INC_PAY_PRD_COMP" (
+    "USER_ID" BIGINT NOT NULL
+        CONSTRAINT fk_inc_pay_prd_comp_user_id REFERENCES "USR_USER"(id) ON DELETE RESTRICT,
     payroll_id                       BIGINT NOT NULL
         REFERENCES "INC_PAYROLL"(id) ON DELETE CASCADE,
     complementary_insurance_plan_id BIGINT NOT NULL
@@ -740,6 +758,8 @@ Individual payroll line items -- one row per concept per period.
 **Schema:**
 ```sql
 CREATE TABLE "INC_PAY_ITEM" (
+    "USER_ID" BIGINT NOT NULL
+        CONSTRAINT fk_inc_pay_item_user_id REFERENCES "USR_USER"(id) ON DELETE RESTRICT,
     id         BIGSERIAL     PRIMARY KEY,
     payroll_id  BIGINT        NOT NULL REFERENCES "INC_PAYROLL"(id) ON DELETE CASCADE,
     concept_id BIGINT        NOT NULL REFERENCES "INC_PAY_CONCEPT"(id),
@@ -765,6 +785,8 @@ and `-plan.md`.
 **Schema:**
 ```sql
 CREATE TABLE "INC_PAY_PDF_TEMPLATE" (
+    "USER_ID" BIGINT NOT NULL
+        CONSTRAINT fk_inc_pay_pdf_template_user_id REFERENCES "USR_USER"(id) ON DELETE RESTRICT,
     id                     BIGSERIAL     PRIMARY KEY,
     template_id            VARCHAR(80)   NOT NULL UNIQUE,
     employer_id            BIGINT        NOT NULL REFERENCES "INC_EMPLOYER"(id),
