@@ -101,5 +101,5 @@ limits without trend evidence.
 
 This document approves the connection-budget model; it does not itself change
 Cloud Run settings or service code. Consumers must adopt the explicit pool
-configuration and provide validation evidence through `IMP-007` before shared
+configuration and provide validation evidence before shared
 workflow defaults or capacity limits are changed.
