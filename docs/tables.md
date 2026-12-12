@@ -48,6 +48,18 @@ Ownership means: only the microservices that own a domain **write** to those tab
 | All others (15 tables + 1 view) | Payroll | [pf-svc-income](https://github.com/mrturo-pf/pf-svc-income) | Exclusive write access |
 | `USR_USER`, `USR_WORKSPACE`, `USR_WORKSPACE_MEMBER`, `USR_WORKSPACE_INVITATION`, `USR_REGISTRATION_ALLOWLIST`, `USR_IDENTITY_ACTION_OUTBOX` | Identity and workspaces | `pf-svc-user` | Exclusive write access |
 
+## Workspace invitation uniqueness (`0030`)
+
+`USR_WORKSPACE_INVITATION` allows at most one **pending** invitation per
+`(workspace_id, normalized_email)`: the partial unique index `uq_usr_invitation_pending`
+applies only to rows with `status = 'PENDING'`. Accepted, expired, and revoked
+invitations are kept as history, so an email can be invited again once its earlier
+invitation left `PENDING`. `token_digest` stays unique across all statuses
+(`uq_usr_invitation_token`). Migration `0030` replaced the table-wide
+`uq_usr_invitation_target` constraint from `0026`; its `downgrade()` restores that
+constraint but aborts with an explicit error, without deleting rows, if any
+`(workspace_id, normalized_email)` pair has more than one invitation.
+
 ## Income ownership (`0027`, `0028`, `0029`)
 
 The user-owned income entities carry `"USER_ID" BIGINT NOT NULL` referencing

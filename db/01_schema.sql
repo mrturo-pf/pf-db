@@ -102,8 +102,6 @@ CREATE TABLE IF NOT EXISTS "USR_WORKSPACE_INVITATION" (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     accepted_at TIMESTAMPTZ,
     CONSTRAINT uq_usr_invitation_token UNIQUE (token_digest),
-    CONSTRAINT uq_usr_invitation_target
-        UNIQUE (workspace_id, normalized_email),
     CONSTRAINT ck_usr_invitation_email_normalized
         CHECK (normalized_email = lower(btrim(normalized_email))),
     CONSTRAINT ck_usr_invitation_status
@@ -139,6 +137,9 @@ CREATE INDEX IF NOT EXISTS idx_usr_member_user
     ON "USR_WORKSPACE_MEMBER" (user_id);
 CREATE INDEX IF NOT EXISTS idx_usr_invitation_pending
     ON "USR_WORKSPACE_INVITATION" (workspace_id, expires_at)
+    WHERE status = 'PENDING';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_usr_invitation_pending
+    ON "USR_WORKSPACE_INVITATION" (workspace_id, normalized_email)
     WHERE status = 'PENDING';
 CREATE INDEX IF NOT EXISTS idx_usr_outbox_ready
     ON "USR_IDENTITY_ACTION_OUTBOX" (available_at, id)

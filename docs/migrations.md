@@ -164,6 +164,15 @@ in the same migration chain. For example, revision `0019` restores `SELECT` on
 `INC_PAYROLL`, which avoids assuming a provider-specific role name. Do not grant
 access to `PUBLIC` or use a migration-owner credential for service traffic.
 
+### Partial unique indexes and guarded downgrades
+
+Migration `0030` is the reference for narrowing a uniqueness rule: create the new
+(partial) unique index first with `IF NOT EXISTS`, then drop the old constraint with
+`IF EXISTS`, so uniqueness is never absent. When the downgrade would re-impose a
+stricter rule that data created after the upgrade may violate, check for violations
+first and `RAISE EXCEPTION` with an explicit message instead of deleting rows. An
+index change does not affect table privileges, so no grants are re-applied.
+
 ### Employer-scoped contract intervals
 
 Employment-contract date ranges may overlap across different employers. The
