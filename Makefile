@@ -166,6 +166,10 @@ stamp: ## Stamp the existing DB at head without re-running migrations
 # ---------------------------------------------------------------------------
 # Seeds (apply via docker exec — works with Rancher Desktop)
 # ---------------------------------------------------------------------------
+.PHONY: check-caps
+check-caps: ## Check the contribution caps seed on a scratch database (needs psql and PG* variables)
+	scripts/check_contribution_caps.sh
+
 .PHONY: seed-base
 seed-base: ## Load base seed data (safe for all environments)
 	$(COMPOSE) exec -T db psql -U $(DB_USER) -d $(DB_NAME) -f /dev/stdin < db/02_seed_base.sql

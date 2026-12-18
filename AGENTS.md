@@ -23,7 +23,7 @@ pf-db/
 │       └── 0004_export_jobs_table.py # REF_EXPORT_JOB: async CSV export job tracking
 ├── db/
 │   ├── 01_schema.sql              # idempotent DDL reference (do NOT run in production)
-│   ├── 02_seed_base.sql           # base seed: currencies, institutions, caps, brackets, concepts
+│   ├── 02_seed_base.sql           # base seed: currencies, institutions, caps (only source), brackets, concepts
 │   ├── 03_seed_test.sql           # test fixtures: plans, insurance providers/plans
 │   └── 04_seed_real.sql           # production-realistic data
 ├── alembic.ini

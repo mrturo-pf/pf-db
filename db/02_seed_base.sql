@@ -75,9 +75,37 @@ DELETE FROM "INC_HLTH_INST" WHERE code NOT IN (
 -- ============================================================
 -- 4. Contribution caps
 -- ============================================================
+-- The only source of INC_CNTRB_CAP rows (no other seed file may insert caps; the
+-- caps check fails on it). Owner-approved values of IMP-052 (2026-12-18); the last
+-- row of each type is closed on purpose, so a payment date after it fails closed
+-- until the next year's row is added here AND to db/checks/contribution_caps.sql.
 INSERT INTO "INC_CNTRB_CAP" (cap_type, valid_from, valid_to, value_uf) VALUES
-    ('pension_health', DATE '2018-01-01', NULL, 90.0600),
-    ('unemployment',   DATE '2018-01-01', NULL, 135.0900)
+    ('pension_health', DATE '2018-01-01', DATE '2018-12-31', 78.3000),
+    ('pension_health', DATE '2019-01-01', DATE '2019-01-31', 79.3000),
+    ('pension_health', DATE '2019-02-01', DATE '2019-12-31', 79.2000),
+    ('pension_health', DATE '2020-01-01', DATE '2020-12-31', 80.2000),
+    ('pension_health', DATE '2021-01-01', DATE '2021-01-31', 81.7000),
+    ('pension_health', DATE '2021-02-01', DATE '2021-12-31', 81.6000),
+    ('pension_health', DATE '2022-01-01', DATE '2022-12-31', 81.6000),
+    ('pension_health', DATE '2023-01-01', DATE '2023-12-31', 81.6000),
+    ('pension_health', DATE '2024-01-01', DATE '2024-12-31', 84.3000),
+    ('pension_health', DATE '2025-01-01', DATE '2025-12-31', 87.8000),
+    ('pension_health', DATE '2026-01-01', DATE '2026-01-31', 89.9000),
+    ('pension_health', DATE '2026-02-01', DATE '2026-12-31', 90.0000),
+    ('unemployment', DATE '2018-01-01', DATE '2018-12-31', 117.5000),
+    ('unemployment', DATE '2019-01-01', DATE '2019-01-31', 119.0000),
+    ('unemployment', DATE '2019-02-01', DATE '2019-12-31', 118.9000),
+    ('unemployment', DATE '2020-01-01', DATE '2020-01-31', 120.3000),
+    ('unemployment', DATE '2020-02-01', DATE '2020-12-31', 120.4000),
+    ('unemployment', DATE '2021-01-01', DATE '2021-01-31', 122.7000),
+    ('unemployment', DATE '2021-02-01', DATE '2021-12-31', 122.6000),
+    ('unemployment', DATE '2022-01-01', DATE '2022-12-31', 122.6000),
+    ('unemployment', DATE '2023-01-01', DATE '2023-12-31', 122.6000),
+    ('unemployment', DATE '2024-01-01', DATE '2024-12-31', 126.6000),
+    ('unemployment', DATE '2025-01-01', DATE '2025-01-31', 131.8000),
+    ('unemployment', DATE '2025-02-01', DATE '2025-12-31', 131.9000),
+    ('unemployment', DATE '2026-01-01', DATE '2026-01-31', 135.1000),
+    ('unemployment', DATE '2026-02-01', DATE '2026-12-31', 135.2000)
 ON CONFLICT (cap_type, valid_from) DO UPDATE
 SET
     valid_to = EXCLUDED.valid_to,
@@ -85,8 +113,33 @@ SET
 
 DELETE FROM "INC_CNTRB_CAP"
 WHERE (cap_type, valid_from) NOT IN (
-    VALUES ('pension_health'::contribution_cap_type, DATE '2018-01-01'),
-           ('unemployment'::contribution_cap_type,   DATE '2018-01-01')
+    VALUES
+           ('pension_health'::contribution_cap_type, DATE '2018-01-01'),
+           ('pension_health', DATE '2019-01-01'),
+           ('pension_health', DATE '2019-02-01'),
+           ('pension_health', DATE '2020-01-01'),
+           ('pension_health', DATE '2021-01-01'),
+           ('pension_health', DATE '2021-02-01'),
+           ('pension_health', DATE '2022-01-01'),
+           ('pension_health', DATE '2023-01-01'),
+           ('pension_health', DATE '2024-01-01'),
+           ('pension_health', DATE '2025-01-01'),
+           ('pension_health', DATE '2026-01-01'),
+           ('pension_health', DATE '2026-02-01'),
+           ('unemployment', DATE '2018-01-01'),
+           ('unemployment', DATE '2019-01-01'),
+           ('unemployment', DATE '2019-02-01'),
+           ('unemployment', DATE '2020-01-01'),
+           ('unemployment', DATE '2020-02-01'),
+           ('unemployment', DATE '2021-01-01'),
+           ('unemployment', DATE '2021-02-01'),
+           ('unemployment', DATE '2022-01-01'),
+           ('unemployment', DATE '2023-01-01'),
+           ('unemployment', DATE '2024-01-01'),
+           ('unemployment', DATE '2025-01-01'),
+           ('unemployment', DATE '2025-02-01'),
+           ('unemployment', DATE '2026-01-01'),
+           ('unemployment', DATE '2026-02-01')
 );
 
 -- ============================================================
