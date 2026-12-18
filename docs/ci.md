@@ -88,6 +88,7 @@ All of the following must pass:
 - `alembic upgrade head` exits with code 0
 - `alembic check` exits with code 0
 - `ruff check` exits with code 0
+- the contribution caps check passes (`scripts/check_contribution_caps.sh`: seed applied twice on a scratch database, no change on the second run, caps list and coverage verified)
 
 If any step fails, the PR cannot be merged.
 

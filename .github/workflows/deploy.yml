@@ -91,6 +91,17 @@ jobs:
       - name: Verify database is at migration head
         run: make migration-check
 
+      - name: Check the contribution caps seed
+        env:
+          PGHOST: localhost
+          PGPORT: '5432'
+          PGUSER: pf_db
+          PGPASSWORD: pf_db
+          PGDATABASE: pf_db
+        run: |
+          command -v psql >/dev/null || { sudo apt-get update && sudo apt-get install --yes postgresql-client; }
+          scripts/check_contribution_caps.sh
+
       - name: Lint
         run: make check
 

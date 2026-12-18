@@ -63,19 +63,6 @@ WHERE hi.code = 'ESENCIAL'
   );
 
 -- ============================================================
--- 3. Contribution caps
--- ============================================================
-INSERT INTO "INC_CNTRB_CAP" (cap_type, valid_from, valid_to, value_uf) VALUES
-    ('pension_health', DATE '2024-01-01', DATE '2024-12-31', 84.3000),
-    ('pension_health', DATE '2025-01-01', DATE '2025-12-31', 87.8000),
-    ('pension_health', DATE '2026-01-01', DATE '2026-01-31', 89.9000),
-    ('pension_health', DATE '2026-02-01', NULL, 90.0000)
-ON CONFLICT (cap_type, valid_from) DO UPDATE
-SET
-    valid_to = EXCLUDED.valid_to,
-    value_uf = EXCLUDED.value_uf;
-
--- ============================================================
 -- 4. Employers
 -- ============================================================
 

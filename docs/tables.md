@@ -454,20 +454,23 @@ CREATE TABLE "INC_CNTRB_CAP" (
 
 Where `contribution_cap_type` is `ENUM ('pension_health', 'unemployment')`.
 
-**Sample data:**
-- `db/02_seed_base.sql` (placeholder, superseded by real historical tiers below):
-  `pension_health` / `unemployment`, both `valid_from = 2018-01-01`, open-ended,
-  `90.06` / `135.09` UF respectively.
-- `db/04_seed_real.sql` (real historical `pension_health` tiers):
+**Data:** `db/02_seed_base.sql` is the only source. It holds the full dated history of both
+cap types from 2018-01-01 (owner-approved values, IMP-052; 12 `pension_health` ranges and 14
+`unemployment` ranges). Ranges are contiguous and every one is closed, including the last one
+of each type (2026-12-31): a payment date after the last range fails closed in
+`pf-svc-income` until the next year's row is added. The seed upserts the list and deletes any
+row whose `(cap_type, valid_from)` is not in it, so a deploy keeps exactly these rows.
+`db/04_seed_real.sql` must not insert caps.
 
-  | valid_from | valid_to | value_uf |
-  |---|---|---|
-  | 2024-01-01 | 2024-12-31 | 84.30 |
-  | 2025-01-01 | 2025-12-31 | 87.80 |
-  | 2026-01-01 | 2026-01-31 | 89.90 |
-  | 2026-02-01 | (open) | 90.00 |
+**Check:** `make check-caps` (`scripts/check_contribution_caps.sh`, also a step of the CI
+`check` job) builds a scratch database from `01_schema.sql`, applies the base seed twice,
+fails if the second run changes the table, fails if another seed file mentions the table,
+and runs `db/checks/contribution_caps.sql` (coverage start, no open range, no gap or overlap,
+exact row count, and both ends of every range with the selection rule of `pf-svc-income`).
+**A yearly cap update changes both `db/02_seed_base.sql` and the expected list in
+`db/checks/contribution_caps.sql`**, typed from the official resolution.
 
-**Seed:** `db/02_seed_base.sql`, `db/04_seed_real.sql`
+**Seed:** `db/02_seed_base.sql`
 
 **Note:** SII/the regulator republishes these caps periodically (roughly yearly) --
 they are not "monthly" in the sense of one row per month, just one row per
