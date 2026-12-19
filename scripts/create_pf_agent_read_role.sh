@@ -12,10 +12,12 @@
 #
 # Required environment:
 #   NEON_DATABASE_URL            administrative PostgreSQL URL, loaded locally from secrets/neon.env
-#   PF_SCHEMA_OWNER_DATABASE_URL URL of the table owner, from secrets/pf-schema-owner.env: the
-#                                administrative user does not own the tables, so its GRANT is a no-op
+#
+# The tables belong to the schema owner role, and the administrative user is a member of it, so the
+# table grants run after SET ROLE to that owner (a plain GRANT by the administrative user only warns).
 #
 # Optional environment:
+#   PF_SCHEMA_OWNER_ROLE  table owner role to assume for the grants (default: pf_schema_owner)
 #   PF_AGENT_READ_ROLE  role name (default: pf_agent_read)
 #   PF_AGENT_NEON_DIR   directory for the pgpass file (default: ~/.config/pf-agent-neon)
 #
@@ -31,13 +33,13 @@ if [[ "$MODE" != "create" && "$MODE" != "grants" ]]; then
   exit 64
 fi
 : "${NEON_DATABASE_URL:?NEON_DATABASE_URL must be available locally}"
-: "${PF_SCHEMA_OWNER_DATABASE_URL:?PF_SCHEMA_OWNER_DATABASE_URL must be available locally (secrets/pf-schema-owner.env)}"
 
 ROLE_NAME="${PF_AGENT_READ_ROLE:-pf_agent_read}"
 AGENT_DIR="${PF_AGENT_NEON_DIR:-$HOME/.config/pf-agent-neon}"
+OWNER_ROLE="${PF_SCHEMA_OWNER_ROLE:-pf_schema_owner}"
 
-if [[ ! "$ROLE_NAME" =~ ^[a-z][a-z0-9_]{0,62}$ ]]; then
-  echo "Invalid PF_AGENT_READ_ROLE: use lowercase letters, digits, and underscores." >&2
+if [[ ! "$ROLE_NAME" =~ ^[a-z][a-z0-9_]{0,62}$ || ! "$OWNER_ROLE" =~ ^[a-z][a-z0-9_]{0,62}$ ]]; then
+  echo "Invalid role name: use lowercase letters, digits, and underscores." >&2
   exit 1
 fi
 for tool in psql openssl python3; do
@@ -49,9 +51,9 @@ export ROLE_NAME ROLE_PASSWORD
 created_role=false
 run_psql() { PGCONNECT_TIMEOUT=15 psql "$1" -X -v ON_ERROR_STOP=1 "${@:2}"; }
 
-# Apply the table grants on the table owner's connection and on the administrative one (a GRANT by a
-# non-owner only warns), then check the effective privileges: SELECT on exactly the five listed
-# relations and no write anywhere. A mismatch fails the run (and drops a role this run created).
+# Apply the table grants as the table owner (SET ROLE), then check the effective privileges: SELECT on
+# exactly the five listed relations and no write anywhere. Any error or mismatch fails the run (and drops
+# a role this run created). Errors are never silenced.
 apply_and_verify_grants() {
   local grants
   grants="GRANT SELECT ON TABLE
@@ -61,8 +63,11 @@ apply_and_verify_grants() {
   \"REF_TAX_BRCKT\",
   alembic_version
 TO \"$ROLE_NAME\";"
-  run_psql "$PF_SCHEMA_OWNER_DATABASE_URL" -q -c "$grants" 2>/dev/null || true
-  run_psql "$NEON_DATABASE_URL" -q -c "$grants" 2>/dev/null || true
+  run_psql "$NEON_DATABASE_URL" -q <<SQL
+SET ROLE "$OWNER_ROLE";
+$grants
+RESET ROLE;
+SQL
   local bad
   bad="$(run_psql "$NEON_DATABASE_URL" -At -c "
 SELECT string_agg(c.relname, ', ' ORDER BY c.relname)
