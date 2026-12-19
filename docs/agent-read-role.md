@@ -26,14 +26,16 @@ tables, no persistent effect).
 
 ## Run and verify (owner)
 
-The tables belong to the schema owner role `pf_schema_owner`, and the administrative user of
-`secrets/neon.env` is a member of it. A plain `GRANT SELECT` by the administrative user only warns
-("no privileges were granted"), so the script runs the table grants after `SET ROLE pf_schema_owner`,
-checks the effective privileges, and fails (never silently) when they differ from the matrix.
+The tables belong to the schema owner role `pf_schema_owner`. The administrative user of
+`secrets/neon.env` cannot grant on them (a plain `GRANT` only warns, "no privileges were granted") and
+cannot `SET ROLE` to that owner (Neon grants it inheritance without the `SET` option). The script runs
+the table grants on the owner's connection (`PF_SCHEMA_OWNER_DATABASE_URL`, from
+`secrets/pf-schema-owner.env`, with the asyncpg scheme converted), checks the effective privileges, never
+silences an error, and hides any connection string in its messages.
 
 ```bash
 cd modules/pf-db
-set -a; source secrets/neon.env; set +a
+set -a; source secrets/neon.env; source secrets/pf-schema-owner.env; set +a
 ./scripts/create_pf_agent_read_role.sh          # create the role, grants, verification, pgpass file
 ./scripts/create_pf_agent_read_role.sh grants   # re-apply and verify the grants on an existing role
 psql "$NEON_DATABASE_URL" -X -f scripts/verify_agent_read_role.sql
