@@ -6,8 +6,14 @@
 # generated password. The password goes only to a 0600 pgpass file in a dedicated directory;
 # it is not published to Secret Manager.
 #
+# Usage:
+#   create_pf_agent_read_role.sh          create the role, apply the grants, verify, write the pgpass file
+#   create_pf_agent_read_role.sh grants   re-apply and verify the table grants on the existing role
+#
 # Required environment:
-#   NEON_DATABASE_URL  administrative PostgreSQL URL, loaded locally from secrets/neon.env
+#   NEON_DATABASE_URL            administrative PostgreSQL URL, loaded locally from secrets/neon.env
+#   PF_SCHEMA_OWNER_DATABASE_URL URL of the table owner, from secrets/pf-schema-owner.env: the
+#                                administrative user does not own the tables, so its GRANT is a no-op
 #
 # Optional environment:
 #   PF_AGENT_READ_ROLE  role name (default: pf_agent_read)
@@ -19,7 +25,13 @@
 
 set -euo pipefail
 
+MODE="${1:-create}"
+if [[ "$MODE" != "create" && "$MODE" != "grants" ]]; then
+  echo "Usage: $0 [create|grants]" >&2
+  exit 64
+fi
 : "${NEON_DATABASE_URL:?NEON_DATABASE_URL must be available locally}"
+: "${PF_SCHEMA_OWNER_DATABASE_URL:?PF_SCHEMA_OWNER_DATABASE_URL must be available locally (secrets/pf-schema-owner.env)}"
 
 ROLE_NAME="${PF_AGENT_READ_ROLE:-pf_agent_read}"
 AGENT_DIR="${PF_AGENT_NEON_DIR:-$HOME/.config/pf-agent-neon}"
@@ -35,6 +47,35 @@ done
 ROLE_PASSWORD="$(openssl rand -base64 48 | tr -d '\n' | tr '/+' '_-')"
 export ROLE_NAME ROLE_PASSWORD
 created_role=false
+run_psql() { PGCONNECT_TIMEOUT=15 psql "$1" -X -v ON_ERROR_STOP=1 "${@:2}"; }
+
+# Apply the table grants on the table owner's connection and on the administrative one (a GRANT by a
+# non-owner only warns), then check the effective privileges: SELECT on exactly the five listed
+# relations and no write anywhere. A mismatch fails the run (and drops a role this run created).
+apply_and_verify_grants() {
+  local grants
+  grants="GRANT SELECT ON TABLE
+  \"REF_RATE_UNIT\",
+  \"REF_RATE_VALUE\",
+  \"REF_ECON_INDEX\",
+  \"REF_TAX_BRCKT\",
+  alembic_version
+TO \"$ROLE_NAME\";"
+  run_psql "$PF_SCHEMA_OWNER_DATABASE_URL" -q -c "$grants" 2>/dev/null || true
+  run_psql "$NEON_DATABASE_URL" -q -c "$grants" 2>/dev/null || true
+  local bad
+  bad="$(run_psql "$NEON_DATABASE_URL" -At -c "
+SELECT string_agg(c.relname, ', ' ORDER BY c.relname)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm')
+  AND (has_table_privilege('$ROLE_NAME', c.oid, 'SELECT')
+         <> (c.relname IN ('REF_RATE_UNIT', 'REF_RATE_VALUE', 'REF_ECON_INDEX', 'REF_TAX_BRCKT', 'alembic_version'))
+       OR has_table_privilege('$ROLE_NAME', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'));")"
+  if [[ -n "$bad" ]]; then
+    echo "Effective privileges do not match the matrix for: $bad" >&2
+    return 1
+  fi
+}
 cleanup_on_failure() {
   status=$?
   if [[ "$status" -ne 0 && "$created_role" == "true" ]]; then
@@ -54,8 +95,15 @@ fi
 # Fail before changing anything if the role exists: never rotate a credential in use.
 role_exists="$(PGCONNECT_TIMEOUT=15 psql "$NEON_DATABASE_URL" -X -At -v ON_ERROR_STOP=1 \
   -c "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '$ROLE_NAME');")"
+if [[ "$MODE" == "grants" ]]; then
+  [[ "$role_exists" == "t" ]] || { echo "Role does not exist: $ROLE_NAME." >&2; exit 2; }
+  apply_and_verify_grants
+  trap - EXIT
+  echo "Grants applied and verified for $ROLE_NAME."
+  exit 0
+fi
 if [[ "$role_exists" == "t" ]]; then
-  echo "Role already exists: $ROLE_NAME. No changes made." >&2
+  echo "Role already exists: $ROLE_NAME. No changes made; use the grants mode to repair its grants." >&2
   exit 2
 fi
 
@@ -69,16 +117,9 @@ ALTER ROLE "$ROLE_NAME" SET default_transaction_read_only = on;
 
 GRANT CONNECT ON DATABASE "$database_name" TO "$ROLE_NAME";
 GRANT USAGE ON SCHEMA public TO "$ROLE_NAME";
-
-GRANT SELECT ON TABLE
-  "REF_RATE_UNIT",
-  "REF_RATE_VALUE",
-  "REF_ECON_INDEX",
-  "REF_TAX_BRCKT",
-  alembic_version
-TO "$ROLE_NAME";
 SQL
 created_role=true
+apply_and_verify_grants
 
 umask 077
 mkdir -p "$AGENT_DIR"

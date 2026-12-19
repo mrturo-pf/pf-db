@@ -26,10 +26,16 @@ tables, no persistent effect).
 
 ## Run and verify (owner)
 
+The administrative user of `secrets/neon.env` does not own the tables, so its `GRANT SELECT` only
+warns ("no privileges were granted"). The table grants therefore also run on the table owner's
+connection (`PF_SCHEMA_OWNER_DATABASE_URL`, from `secrets/pf-schema-owner.env`), and the script
+checks the effective privileges and fails when they differ from the matrix.
+
 ```bash
 cd modules/pf-db
-set -a; source secrets/neon.env; set +a
-./scripts/create_pf_agent_read_role.sh
+set -a; source secrets/neon.env; source secrets/pf-schema-owner.env; set +a
+./scripts/create_pf_agent_read_role.sh          # create the role, grants, verification, pgpass file
+./scripts/create_pf_agent_read_role.sh grants   # re-apply and verify the grants on an existing role
 psql "$NEON_DATABASE_URL" -X -f scripts/verify_agent_read_role.sql
 ```
 
