@@ -25,9 +25,8 @@ WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm')
 ORDER BY can_select DESC, c.relname;
 
 \echo '== sequences (expect: no privilege)'
-SELECT c.relname, has_sequence_privilege('pf_agent_read', c.oid, 'USAGE') AS can_use
-FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname = 'public' AND c.relkind = 'S' AND has_sequence_privilege('pf_agent_read', c.oid, 'USAGE');
+SELECT sequencename, has_sequence_privilege('pf_agent_read', format('%I.%I', schemaname, sequencename), 'USAGE') AS can_use
+FROM pg_sequences WHERE schemaname = 'public';
 
 \echo '== schema CREATE (expect: false) and database CREATE/TEMP'
 SELECT has_schema_privilege('pf_agent_read', 'public', 'CREATE') AS public_create,

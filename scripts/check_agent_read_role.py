@@ -16,7 +16,7 @@ WRITE_GRANT = re.compile(r"GRANT\s+[^;]*\b(INSERT|UPDATE|DELETE|TRUNCATE|ALL|REF
 def granted_tables(text: str) -> list[str]:
     tables = []
     for block in re.findall(r"GRANT\s+SELECT\s+ON\s+TABLE(.*?)\bTO\b", text, re.S | re.I):
-        tables += [t.strip().strip('"') for t in block.split(",") if t.strip()]
+        tables += [t.strip().strip('\\"') for t in block.split(",") if t.strip()]
     return tables
 
 
