@@ -248,5 +248,9 @@ lint: ## Run ruff linter over alembic/
 identifier-check: ## Validate DDL identifier naming and length policy
 	python3 scripts/check_identifier_policy.py db/01_schema.sql
 
+.PHONY: agent-role-check
+agent-role-check: ## Check the agent read role grants (no payroll or user table, no write)
+	python3 scripts/check_agent_read_role.py
+
 .PHONY: check
-check: lint identifier-check ## Run all quality checks (lint, identifier policy, migration checks in CI)
+check: lint identifier-check agent-role-check ## Run all quality checks (lint, identifier policy, migration checks in CI)
