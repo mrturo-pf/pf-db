@@ -125,6 +125,8 @@ Maintain and review an explicit matrix covering, at minimum:
 - role attributes, memberships, ownership, and default privileges;
 - credential storage, rotation, cutover, rollback, and consumer validation.
 
+The read-only agent role `pf_agent_read` (`IMP-053`) is documented in [`docs/agent-read-role.md`](docs/agent-read-role.md); `make agent-role-check` guards its grants.
+
 Derive grants from the consuming service's actual code-backed read/write paths,
 apply them idempotently, and validate them with effective-privilege checks and
 service compatibility checks. A service must never receive broader access as a
