@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create the dedicated read-only Neon login role of the pf-cloud-reader agent (IMP-053, slice 2).
+# Create the dedicated read-only Neon login role of the pf-agt-cloud-auditor agent (IMP-053, slice 2).
 #
 # Run this script from modules/pf-db while the Neon database is reachable and the
 # administrative connection is available locally. It never prints connection URLs or the

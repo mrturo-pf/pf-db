@@ -3,7 +3,7 @@
 Status: proposed with `IMP-053` slice 2; the owner runs the script and records the effective privileges.
 Owner: `pf-db` (the role and its grants); `pf-base` owns the agent and wrapper that use it.
 
-The read-only cloud agent (`pf-cloud-reader`) answers Neon evidence questions through this
+The read-only cloud agent (`pf-agt-cloud-auditor`) answers Neon evidence questions through this
 login role and pre-approved query files. The grants are the boundary: a hook cannot stop a
 `SELECT`, so the role can read only what the matrix below lists.
 
