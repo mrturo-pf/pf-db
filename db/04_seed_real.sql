@@ -4,16 +4,59 @@
 -- ============================================================
 
 -- ============================================================
+-- 0. Owner
+-- Every owned row below is written for one EXISTING "USR_USER", chosen by
+-- the psql variable seed_owner_uid (its identity_uid); the seed never
+-- creates a user. Run it with ON_ERROR_STOP and --single-transaction
+-- (make seed-real does), e.g.:
+--   psql -v ON_ERROR_STOP=1 --single-transaction -v seed_owner_uid=<uid> -f db/04_seed_real.sql
+-- A missing, empty or unknown owner, or a seeded employer name / template id
+-- that already belongs to another user, raises before any write.
+-- ============================================================
+\set ON_ERROR_STOP on
+\if :{?seed_owner_uid}
+\else
+    \set seed_owner_uid ''
+\endif
+SELECT EXISTS (
+    SELECT 1 FROM "USR_USER" WHERE identity_uid = :'seed_owner_uid' AND :'seed_owner_uid' <> ''
+) AS seed_owner_ok \gset
+\if :seed_owner_ok
+\else
+    DO $$ BEGIN RAISE EXCEPTION 'seed_owner_uid is missing, empty or unknown: no USR_USER with that identity_uid exists'; END $$;
+\endif
+SELECT id AS seed_owner_id FROM "USR_USER" WHERE identity_uid = :'seed_owner_uid' \gset
+
+-- INC_EMPLOYER.name and INC_PAY_PDF_TEMPLATE.template_id are globally unique:
+-- refuse (echoing no value) instead of silently skipping another user's row.
+SELECT EXISTS (
+    SELECT 1 FROM "INC_EMPLOYER"
+    WHERE name IN ('DALT-CONSULTORES', 'CLINICA-ALEMANA', 'WALMART-CHILE')
+      AND "USER_ID" <> :seed_owner_id
+) AS seed_employer_clash \gset
+\if :seed_employer_clash
+    DO $$ BEGIN RAISE EXCEPTION 'seed refused: a seeded employer name already belongs to another user'; END $$;
+\endif
+SELECT EXISTS (
+    SELECT 1 FROM "INC_PAY_PDF_TEMPLATE"
+    WHERE template_id = 'walmart-chile-v1' AND "USER_ID" <> :seed_owner_id
+) AS seed_template_clash \gset
+\if :seed_template_clash
+    DO $$ BEGIN RAISE EXCEPTION 'seed refused: a seeded template id already belongs to another user'; END $$;
+\endif
+
+-- ============================================================
 -- 1. Pension plans — one plan per AFP with real commission rates
 -- ============================================================
-INSERT INTO "INC_PENS_PLAN" (institution_id, valid_from, valid_to, additional_rate)
-SELECT pi.id, DATE '2024-11-01', NULL, 0.0116
+INSERT INTO "INC_PENS_PLAN" ("USER_ID", institution_id, valid_from, valid_to, additional_rate)
+SELECT :seed_owner_id, pi.id, DATE '2024-11-01', NULL, 0.0116
 FROM "INC_PENS_INST" pi
 WHERE pi.code = 'AFP_PLANVITAL'
   AND NOT EXISTS (
       SELECT 1
       FROM "INC_PENS_PLAN" pp
-      WHERE pp.institution_id = pi.id
+      WHERE pp."USER_ID"      = :seed_owner_id
+        AND pp.institution_id = pi.id
         AND pp.valid_from     = DATE '2024-11-01'
   );
 
@@ -35,13 +78,14 @@ WHERE pi.code = 'AFP_PLANVITAL'
 -- deliberately returns every overlapping plan, so two 'Base' rows both
 -- contribute). This DELETE is idempotent and safe to keep permanently.
 DELETE FROM "INC_HLTH_PLAN"
-WHERE plan_name = 'Base'
+WHERE "USER_ID" = :seed_owner_id
+  AND plan_name = 'Base'
   AND valid_from = '2024-11-01'
   AND valid_to IS NULL
   AND contracted_uf = 5.42;
 
-INSERT INTO "INC_HLTH_PLAN" (institution_id, valid_from, valid_to, plan_name, contracted_uf)
-SELECT hi.id, entry.valid_from, entry.valid_to, entry.plan_name, entry.contracted_uf
+INSERT INTO "INC_HLTH_PLAN" ("USER_ID", institution_id, valid_from, valid_to, plan_name, contracted_uf)
+SELECT :seed_owner_id, hi.id, entry.valid_from, entry.valid_to, entry.plan_name, entry.contracted_uf
 FROM "INC_HLTH_INST" hi
 CROSS JOIN (VALUES
     (DATE '2025-02-25', DATE '2025-02-28', 'Base',        4.94::NUMERIC(10,4)),
@@ -57,7 +101,8 @@ WHERE hi.code = 'ESENCIAL'
   AND NOT EXISTS (
       SELECT 1
       FROM "INC_HLTH_PLAN" hp
-      WHERE hp.institution_id = hi.id
+      WHERE hp."USER_ID"      = :seed_owner_id
+        AND hp.institution_id = hi.id
         AND hp.valid_from     = entry.valid_from
         AND COALESCE(hp.plan_name, '') = entry.plan_name
   );
@@ -67,6 +112,7 @@ WHERE hi.code = 'ESENCIAL'
 -- ============================================================
 
 INSERT INTO "INC_EMPLOYER" (
+    "USER_ID",
     name,
     tax_id,
     country_code,
@@ -82,6 +128,7 @@ INSERT INTO "INC_EMPLOYER" (
     increase_frequency
 ) VALUES
     (
+        :seed_owner_id,
         'DALT-CONSULTORES',
         '52.005.257-7',
         'CL',
@@ -97,6 +144,7 @@ INSERT INTO "INC_EMPLOYER" (
         NULL
     ),
     (
+        :seed_owner_id,
         'CLINICA-ALEMANA',
         '77.413.290-2',
         'CL',
@@ -112,6 +160,7 @@ INSERT INTO "INC_EMPLOYER" (
         6
     ),
     (
+        :seed_owner_id,
         'WALMART-CHILE',
         '76.042.014-K',
         'CL',
@@ -136,21 +185,24 @@ SET
     payment_business_day_offset = EXCLUDED.payment_business_day_offset,
     payment_calendar_day_offset = EXCLUDED.payment_calendar_day_offset,
     payment_effective_on_processing_next_day = EXCLUDED.payment_effective_on_processing_next_day,
-    payment_fixed_day_roll = EXCLUDED.payment_fixed_day_roll;
+    payment_fixed_day_roll = EXCLUDED.payment_fixed_day_roll
+WHERE "INC_EMPLOYER"."USER_ID" = EXCLUDED."USER_ID";
 
 -- Employment history is stored separately from employer configuration.
-INSERT INTO "INC_EMP_CONT" (employer_id, started_at, ended_at, is_indefinite, position)
-SELECT e.id, entry.started_at, NULL, TRUE, NULL
+INSERT INTO "INC_EMP_CONT" ("USER_ID", employer_id, started_at, ended_at, is_indefinite, position)
+SELECT :seed_owner_id, e.id, entry.started_at, NULL, TRUE, NULL
 FROM "INC_EMPLOYER" e
 JOIN (VALUES
     ('DALT-CONSULTORES', DATE '2016-07-18'),
     ('CLINICA-ALEMANA', DATE '2018-04-03'),
     ('WALMART-CHILE', DATE '2024-11-18')
 ) AS entry(name, started_at) ON entry.name = e.name
-WHERE NOT EXISTS (
+WHERE e."USER_ID" = :seed_owner_id
+  AND NOT EXISTS (
     SELECT 1
     FROM "INC_EMP_CONT" c
-    WHERE c.employer_id = e.id
+    WHERE c."USER_ID" = :seed_owner_id
+      AND c.employer_id = e.id
       AND c.started_at = entry.started_at
 );
 
@@ -165,6 +217,7 @@ ON CONFLICT (name) DO NOTHING;
 -- 6. Complementary insurance plans
 -- ============================================================
 INSERT INTO "INC_COMP_PLAN" (
+    "USER_ID",
     provider_id,
     name,
     cost_type,
@@ -174,6 +227,7 @@ INSERT INTO "INC_COMP_PLAN" (
     valid_to
 )
 SELECT
+    :seed_owner_id,
     p.id,
     entry.name,
     entry.cost_type::complementary_insurance_cost_type,
@@ -192,7 +246,8 @@ WHERE p.name = 'METLIFE'
   AND NOT EXISTS (
       SELECT 1
       FROM "INC_COMP_PLAN" cp
-      WHERE cp.provider_id = p.id
+      WHERE cp."USER_ID"   = :seed_owner_id
+        AND cp.provider_id = p.id
         AND cp.name        = entry.name
         AND cp.valid_from  = entry.valid_from
   );
@@ -210,9 +265,10 @@ WHERE p.name = 'METLIFE'
 -- required and always resolves the display name from INC_EMPLOYER.name at
 -- read time. See alembic/versions/0012_pdf_template_employer_id_required.py.
 INSERT INTO "INC_PAY_PDF_TEMPLATE" (
-    template_id, employer_id, employer_match_pattern, version, is_active
+    "USER_ID", template_id, employer_id, employer_match_pattern, version, is_active
 )
 SELECT
+    :seed_owner_id,
     'walmart-chile-v1',
     e.id,
     '(?i)walmart-chile|walmart\s+chile',
@@ -220,13 +276,15 @@ SELECT
     TRUE
 FROM "INC_EMPLOYER" e
 WHERE e.name = 'WALMART-CHILE'
+  AND e."USER_ID" = :seed_owner_id
 ON CONFLICT (template_id) DO UPDATE
 SET
     employer_id             = EXCLUDED.employer_id,
     employer_match_pattern  = EXCLUDED.employer_match_pattern,
     version                 = EXCLUDED.version,
     is_active               = EXCLUDED.is_active,
-    updated_at              = NOW();
+    updated_at              = NOW()
+WHERE "INC_PAY_PDF_TEMPLATE"."USER_ID" = EXCLUDED."USER_ID";
 
 -- Fields are fully replaced (delete+insert) rather than individually
 -- upserted -- no natural per-field unique key exists, and this mirrors the
@@ -236,7 +294,8 @@ SET
 -- live request path.
 DELETE FROM "INC_PAY_PDF_TEMPLATE_FIELD"
 WHERE template_id = (
-    SELECT id FROM "INC_PAY_PDF_TEMPLATE" WHERE template_id = 'walmart-chile-v1'
+    SELECT id FROM "INC_PAY_PDF_TEMPLATE"
+    WHERE template_id = 'walmart-chile-v1' AND "USER_ID" = :seed_owner_id
 );
 
 -- kind is not inserted here (no longer a column -- see migration 0010): it
@@ -272,4 +331,5 @@ CROSS JOIN (VALUES
     ('(?i)^CCAF\s+.*VIGENTE$',                         'CCAF_LOAN',                             0.90)
 ) AS f(pdf_label_pattern, concept_code, confidence)
 JOIN "INC_PAY_CONCEPT" c ON c.code = f.concept_code
-WHERE t.template_id = 'walmart-chile-v1';
+WHERE t.template_id = 'walmart-chile-v1'
+  AND t."USER_ID" = :seed_owner_id;

@@ -4,27 +4,33 @@ Continuous Integration pipeline for pf-db: validation and production migration w
 
 ## Overview
 
-Every PR to `main` runs against a fresh PostgreSQL 16 container to validate:
+Every PR to `main` runs against a fresh PostgreSQL 16 service container to validate:
 - Migrations apply cleanly
-- All migration files have corresponding DB versions
+- The database is at the migration head
+- The destructive downgrades refuse when data exists, and the real seed is owner-scoped
 - Code style is consistent
 
-**No automatic deployment** - pf-db migrations are applied via **manual Cloud Run Job** before services deploy.
+A merge to `main` applies the migrations to Neon automatically through the GitHub Actions
+`migrate` job. This repository's workflow does not use a Cloud Run Job for migrations.
 
 ## Pipeline structure
+
+The workflow is `.github/workflows/deploy.yml` (`CI / Deploy migrations to Neon`).
 
 ### PR workflow
 
 ```
 Pull Request → main
-  └─> test job
-        ├─> Checkout code
-        ├─> Setup Python 3.12
-        ├─> Install dependencies
-        ├─> Start PostgreSQL 16 container
-        ├─> Run migrations (alembic upgrade head)
-        ├─> Run migration check (alembic check)
-        └─> Run lint (ruff)
+  └─> changes job (Detect release changes)
+        └─> check job (Database migration validation)
+              ├─> Checkout code and pf-svc-common composite actions
+              ├─> Setup Python and install dependencies
+              ├─> Run migrations against fresh PostgreSQL 16 (alembic upgrade head)
+              ├─> Verify the database is at migration head (make migration-check)
+              ├─> Check the contribution caps seed (scripts/check_contribution_caps.sh)
+              ├─> Check the destructive downgrades (make downgrade-check)
+              ├─> Check the owner-scoped real seed (make seed-real-check)
+              └─> Lint (make check)
 ```
 
 **Duration:** ~2 minutes
@@ -38,113 +44,97 @@ targeting `main`.
 
 ```
 Push → main after a pull request merge
-  └─> test job (same as PR)
-        └─> Migrate & Seed
-              └─> Notify (optional SMTP notification)
+  └─> changes job
+        └─> check job (same as PR)
+              └─> migrate job (Apply migrations & seed database, needs: check)
+                    └─> Notify (SMTP notification)
 ```
+
+A push that changes only documentation files skips the `check` and `migrate` jobs.
 
 **Duration:** 2 minutes
 
-## Test job
+## Check job
 
-The `test` job validates migrations against a fresh PostgreSQL instance.
+The `check` job (`Database migration validation`) validates migrations against a fresh
+PostgreSQL 16 service container.
 
 ### Steps
 
 1. **Checkout code**
-   - Checks out pf-db repository
+   - Checks out pf-db and the `pf-svc-common` composite actions
 
-2. **Setup Python 3.12**
-   - Uses `actions/setup-python@v4`
+2. **Setup Python with dependencies**
+   - Uses the shared `setup-python-deps` composite action and installs `.[dev]`
 
-3. **Install dependencies**
-   - Runs `pip install -e .`
-   - Installs Alembic and all required packages
-
-4. **Start PostgreSQL 16**
-   - Uses `docker run` to start a PostgreSQL container
-   - Exposes port 5432
-   - Sets credentials: `pf_db` / `pf_db` / `pf_db`
-
-5. **Run migrations**
-   - Sets `DATABASE_URL` from the migration-owner secret `MIGRATION_DATABASE_URL`
-   - Validates the effective role owns the target schema objects
+3. **Run migrations against fresh PostgreSQL**
+   - `DATABASE_URL` points to the service container (`pf_db` / `pf_db` / `pf_db`)
    - Runs `alembic upgrade head`
    - **This is the critical validation step** - if migrations fail, PR is blocked
 
-6. **Run migration check**
-   - Runs `alembic check`
-   - Ensures all migration files in `alembic/versions/` have corresponding DB versions
-   - Catches orphaned or misnamed migration files
+4. **Verify database is at migration head**
+   - Runs `make migration-check`
+   - Fails if `alembic current` does not report `(head)`
 
-7. **Run lint**
-   - Runs `ruff check alembic/`
-   - Enforces code style on migration files
+5. **Check the contribution caps seed**
+   - Runs `scripts/check_contribution_caps.sh`
+
+6. **Check the destructive downgrades**
+   - Runs `make downgrade-check` (`tests/acceptance/downgrade_guards.sh`)
+   - Migrations `0026` and `0027` must refuse to downgrade when data exists
+
+7. **Check the real seed**
+   - Runs `make seed-real-check` (`tests/acceptance/seed_real_owner.sh`)
+   - The real seed must be scoped to the owner given by `seed_owner_uid`
+
+8. **Lint**
+   - Runs `make check` (ruff on the migration files)
 
 ### Success criteria
 
 All of the following must pass:
-- PostgreSQL container starts successfully
+- the PostgreSQL service container starts successfully
 - `alembic upgrade head` exits with code 0
-- `alembic check` exits with code 0
-- `ruff check` exits with code 0
+- `make migration-check` exits with code 0
 - the contribution caps check passes (`scripts/check_contribution_caps.sh`: seed applied twice on a scratch database, no change on the second run, caps list and coverage verified)
+- `make downgrade-check` and `make seed-real-check` exit with code 0
+- lint exits with code 0
 
 If any step fails, the PR cannot be merged.
 
 ## Production migration workflow
 
-On a successful merge to protected `main`, the pipeline applies migrations and
-seeds automatically through the Cloud Run Job. The merge is the release approval;
-there is no separate manual production approval gate.
+On a successful merge to protected `main`, the `migrate` job applies migrations and
+the base seed to Neon automatically. The merge is the release approval; there is no
+separate manual production approval gate.
 
 ## Migration application workflow
 
-After the merge, migrations are applied to production via **Cloud Run Job**.
+After the merge, migrations are applied to production by the GitHub Actions `migrate`
+job (`Apply migrations & seed database`, `needs: check`). It is the only production
+migration path.
 
-### Cloud Run Job setup
+### The `migrate` job
 
-**Job name:** `pf-db-migrate`
+1. Validates that the migration identity (`MIGRATION_DATABASE_URL` secret, never a
+   service runtime credential) owns the target schema objects
+2. Runs `alembic upgrade head` (errors are redacted before they are printed)
+3. Runs `make migration-check`
+4. Applies the base seed `db/02_seed_base.sql`
 
-**Configuration:**
-```yaml
-region: us-central1
-image: us-central1-docker.pkg.dev/PROJECT/pf-db/app:latest
-command: ["alembic", "upgrade", "head"]
-env:
-  DATABASE_URL: <migration-owner-secret; never a service runtime credential>
-```
+The real seed (`db/04_seed_real.sql`) is not applied in production. It is local only:
+`make seed-real` inserts a synthetic owner and loads it with `seed_owner_uid`.
 
-### Execution
-
-**Manual trigger:**
-```bash
-gcloud run jobs execute pf-db-migrate \
-  --region=us-central1 \
-  --wait
-```
-
-**From GitHub Actions (conceptual):**
-```yaml
-- name: Run migrations
-  run: |
-    gcloud run jobs execute pf-db-migrate \
-      --region=us-central1 \
-      --wait
-```
+The job uses the concurrency group `deploy-pf-db-production` and never cancels a
+running migration.
 
 ### Verification
 
-After the job completes:
+After the job completes, check the workflow run in GitHub Actions: the job and
+`Verify DB is at migration head` steps must be green. To read the production revision
+(owner or authorized operator only):
 
-```bash
-# Check job logs
-gcloud logging read "resource.type=cloud_run_job AND resource.labels.job_name=pf-db-migrate" \
-  --limit=50 \
-  --format=json
-
-# Verify migration version
-# (connect to production DB)
+```sql
 SELECT * FROM alembic_version;
 ```
 
@@ -173,11 +163,11 @@ def upgrade() -> None:
 **Solution:**
 1. Check `alembic_version` table in the test database
 2. Ensure all revisions in `alembic/versions/` are sequential
-3. Reset the test database: `docker stop <container> && docker rm <container>`
+3. Reset the local test database: `make db-reset`
 
-### Failure: "migration check failed"
+### Failure: "DB is not at migration head"
 
-**Cause:** Migration file exists but has no corresponding DB version.
+**Cause:** `make migration-check` found the database behind the latest revision.
 
 **Example:**
 - `alembic/versions/0003_new_feature.py` exists
@@ -208,27 +198,18 @@ ruff check --fix alembic/
 
 ## Rollback strategy
 
-If a migration fails in production:
+Production is fixed forward. Never run `alembic downgrade` or `make rollback` against
+production: downgrades are for local or disposable databases only.
 
-### Option 1: Rollback via Alembic
+### Destructive downgrades refuse when data exists
 
-```bash
-# Trigger rollback job (if configured)
-gcloud run jobs execute pf-db-rollback \
-  --region=us-central1 \
-  --wait
+A `downgrade()` that would drop or rewrite data must refuse instead. Migrations `0026`
+and `0027` raise an exception ("no rows were changed") when data exists, and have no
+data-preserving path. `make downgrade-check` verifies this in CI.
 
-# Or connect directly and rollback
-alembic downgrade -1
-```
+### Fix-forward migration
 
-**Risks:**
-- May cause data loss (if `downgrade()` drops columns/tables)
-- Not all migrations are reversible
-
-### Option 2: Fix-forward migration
-
-Create a new migration that fixes the issue:
+If a migration misbehaves in production, create a new migration that fixes the issue:
 
 ```python
 # alembic/versions/0004_fix_issue.py
@@ -251,11 +232,12 @@ def downgrade() -> None:
     op.execute("ALTER TABLE example ADD COLUMN problematic_field VARCHAR(50);")
 ```
 
-**Best practice:** Prefer fix-forward in production.
+Merging it runs the `migrate` job again. See also
+[Migrations Guide](migrations.md#rollback-strategy).
 
 ## Notifications
 
-The pipeline can send SMTP notifications on push to `main`.
+The pipeline sends SMTP notifications on push to `main`.
 
 ### Configuring notifications
 
@@ -273,71 +255,44 @@ Set the following GitHub Secrets:
 ### Notification triggers
 
 **Failure:**
-- Sent if `test` job fails on push to `main`
+- Sent if the `changes`, `check` or `migrate` job fails on push to `main`
 - Does not fire on PR failures
-- Does not fire on gate rejection
+- Does not fire when a job is skipped
 
 **Success:**
-- Sent after migrations are successfully applied (if configured)
+- Sent after migrations are successfully applied
 
 ## Deployment coordination
 
-pf-db migrations must complete **before** pf-svc-reference and pf-svc-income deploy.
+pf-db migrations must complete **before** consumers that need the new schema deploy
+(pf-svc-reference, pf-svc-income, pf-svc-user).
 
 ### Correct order
 
 ```
-1. pf-db: Run Cloud Run Job (alembic upgrade head)
-   └─> wait for completion
+1. pf-db: merge to main → migrate job (alembic upgrade head on Neon)
+   └─> wait for the run to succeed
 
-2. pf-svc-reference: Deploy Cloud Run Service
-   └─> can now serve traffic
-
-3. pf-svc-income: Deploy Cloud Run Service
-   └─> can now serve traffic
+2. Consumer services (pf-svc-reference, pf-svc-income, pf-svc-user): deploy
+   └─> can now rely on the new schema
 ```
 
-### GitHub Actions orchestration (conceptual)
-
-```yaml
-jobs:
-  migrate:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Run pf-db migrations
-        run: |
-          gcloud run jobs execute pf-db-migrate --region=us-central1 --wait
-  
-  deploy-rates:
-    needs: migrate
-    runs-on: ubuntu-latest
-    steps:
-      - name: Deploy pf-svc-reference
-        run: |
-          gcloud run deploy pf-svc-reference ...
-  
-  deploy-payroll:
-    needs: migrate
-    runs-on: ubuntu-latest
-    steps:
-      - name: Deploy pf-svc-income
-        run: |
-          gcloud run deploy pf-svc-income ...
-```
+Each consumer deploys from its own repository workflow; pf-db does not trigger them.
+Follow each service's deployment guide.
 
 ## Invariants (never violate)
 
 ### 1. Cost first, always
 
 Any cloud infra decision here must default to the cheapest viable option. This is why
-migrations run through an on-demand **Cloud Run Job** (`pf-db-migrate`) instead of an
-always-on service: you pay only for the seconds it actually runs, not idle time.
+migrations run in a free GitHub Actions job against Neon instead of an always-on or
+provisioned service.
 
-**Why:** No reason to keep compute running 24/7 for a task that fires once per deploy.
+**Why:** No reason to keep compute running 24/7 for a task that fires once per merge.
 
 ### 2. Migrations before traffic
 
-The `pf-db` Cloud Run Job must complete before pf-svc-reference or pf-svc-income receive traffic.
+The `migrate` job must complete before a consumer relies on the new schema.
 
 **Why:** Ensures schema is up-to-date before application code runs.
 
@@ -365,14 +320,14 @@ Never use `alembic revision --autogenerate`.
 **Expected duration:** ~2 minutes
 
 **If slower:**
-1. Check if PostgreSQL container is starting slowly
+1. Check if the PostgreSQL service container is starting slowly
 2. Check if migrations are taking a long time (complex DDL)
 3. Check GitHub Actions runner queue
 
 ### CI fails intermittently
 
 **Possible causes:**
-- Network issues (Docker pull)
+- Network issues (image pull)
 - PostgreSQL startup timeout
 - Flaky migration (race condition)
 

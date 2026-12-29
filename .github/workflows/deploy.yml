@@ -102,6 +102,26 @@ jobs:
           command -v psql >/dev/null || { sudo apt-get update && sudo apt-get install --yes postgresql-client; }
           scripts/check_contribution_caps.sh
 
+      # The service role pf_db is the POSTGRES_USER of the service, hence a superuser with CREATEDB.
+      # No repository secret is read here; the password is the service's own throwaway value.
+      - name: Check the downgrade guards
+        env:
+          PF_ACCEPT_PGHOST: 127.0.0.1
+          PF_ACCEPT_PGPORT: '5432'
+          PF_ACCEPT_PGUSER: pf_db
+          PF_ACCEPT_ADMIN_DB: pf_db
+          PGPASSWORD: pf_db
+        run: make downgrade-check
+
+      - name: Check the real seed owner scoping
+        env:
+          PF_ACCEPT_PGHOST: 127.0.0.1
+          PF_ACCEPT_PGPORT: '5432'
+          PF_ACCEPT_PGUSER: pf_db
+          PF_ACCEPT_ADMIN_DB: pf_db
+          PGPASSWORD: pf_db
+        run: make seed-real-check
+
       - name: Lint
         run: make check
 
@@ -197,20 +217,6 @@ jobs:
           PSQL_URL="${DATABASE_URL/postgresql+asyncpg/postgresql}"
           PSQL_URL="${PSQL_URL/ssl=require/sslmode=require}"
           psql "$PSQL_URL" --set ON_ERROR_STOP=1 -f db/02_seed_base.sql
-
-      - name: Seed real data (production)
-        if: >-
-          github.ref == 'refs/heads/main' &&
-          github.event_name == 'push' &&
-          vars.PF_ENABLE_PRODUCTION_REAL_SEED == 'true'
-        env:
-          DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
-        run: |
-          # The real seed contains user-owned income rows. Keep it disabled by
-          # default until an explicit owner-aware seed/backfill contract exists.
-          PSQL_URL="${DATABASE_URL/postgresql+asyncpg/postgresql}"
-          PSQL_URL="${PSQL_URL/ssl=require/sslmode=require}"
-          psql "$PSQL_URL" --set ON_ERROR_STOP=1 -f db/04_seed_real.sql
 
   # ------------------------------------------------------------------
   # notify-failure: email alert when any job fails on push to main.
