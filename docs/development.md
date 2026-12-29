@@ -53,7 +53,7 @@ PATH=.venv/bin:$PATH make <target>
 | `make schema-apply` | Apply idempotent DDL via `docker exec` (local only) |
 | `make seed-base` | Load base seed data |
 | `make seed-test` | Load base + test fixtures |
-| `make seed-real` | Load production-realistic data (runs seed-base first) |
+| `make seed-real` | Load production-realistic data for a synthetic local owner (local only; runs seed-base first) |
 
 **Note:** `schema-apply` is local-only. Production uses Alembic migrations.
 
@@ -71,8 +71,8 @@ Access Adminer at `http://localhost:8081`.
 
 | Command | Description |
 |---|---|
-| `make migrate` | `alembic upgrade head` (CI / Cloud Run) |
-| `make rollback` | `alembic downgrade -1` |
+| `make migrate` | `alembic upgrade head` (CI / local) |
+| `make rollback` | `alembic downgrade -1` (local or disposable database only; never production) |
 | `make stamp` | Stamp existing DB at head without re-running migrations |
 | `make migration-check` | Fail if there are pending unapplied migrations (CI gate) |
 
@@ -147,7 +147,7 @@ make local-up-real
 # 3. Apply the new migration
 make migrate
 
-# 4. Test rollback
+# 4. Test rollback (local or disposable database only)
 make rollback
 
 # 5. Re-apply
@@ -160,7 +160,7 @@ make check
 
 **Pros:**
 - Validates migrations work correctly
-- Tests upgrade and downgrade paths
+- Tests upgrade and local-only downgrade paths
 - Matches production behavior
 
 **Cons:**

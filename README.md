@@ -17,8 +17,9 @@ pf-service-n ──┘
 
 Create a dedicated branch, run the documented validation, and open a pull request
 targeting `main`. The protected `main` branch blocks direct pushes, force-pushes,
-and deletion. A merge to `main` is followed by the repository's controlled
-production migration process.
+and deletion. A merge to `main` runs the GitHub Actions `migrate` job, which applies
+the migrations and the base seed to Neon (the only production migration path).
+Downgrades are for local or disposable databases only; production is fixed forward.
 
 
 See [`docs/getting-started.md`](docs/getting-started.md) for installation, setup, and first run.

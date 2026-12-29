@@ -205,6 +205,28 @@ def _create_indexes() -> None:
 
 
 def downgrade() -> None:
-    """Drop the identity and workspace schema in dependency order."""
+    """Drop the identity and workspace schema, refusing if any table has rows."""
+    counts = " UNION ALL ".join(
+        f'SELECT count(*) AS c FROM "{table_name}"' for table_name in _TABLES
+    )
+    op.execute(
+        f"""
+        DO $$
+        DECLARE
+            usr_rows BIGINT;
+        BEGIN
+            SELECT sum(c) INTO usr_rows FROM ({counts}) AS usr;
+            IF usr_rows > 0 THEN
+                RAISE EXCEPTION
+                    'Cannot downgrade 0026: % row(s) exist in the USR_* user, '
+                    'workspace, invitation, and identity-action tables, and '
+                    'dropping them would destroy that data. Back up and resolve '
+                    'the rows manually (no rows were changed) and retry.',
+                    usr_rows;
+            END IF;
+        END
+        $$
+        """
+    )
     for table_name in _TABLES:
         op.execute(f'DROP TABLE IF EXISTS "{table_name}"')

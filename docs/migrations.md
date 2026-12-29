@@ -8,8 +8,8 @@ pf-db uses **Alembic** for database migrations. Migrations are the authoritative
 
 **Key facts:**
 - All migrations are **hand-written SQL** (no autogenerate)
-- Migrations always run **before traffic** (via Cloud Run Job)
-- Every migration must have an `upgrade()` and `downgrade()` function
+- Migrations always run **before traffic** (the GitHub Actions `migrate` job applies them to Neon on merge to `main`)
+- Every migration must have an `upgrade()` and `downgrade()` function; downgrades are local or disposable only, and a destructive one refuses when data exists (production is fixed forward)
 - All migrations must be **idempotent** (safe to run multiple times)
 
 ## Migration file structure
@@ -195,7 +195,7 @@ make migrate
 docker exec -it pf-db-postgres psql -U pf_db -d pf_db -c "SELECT * FROM alembic_version;"
 # Should show: 0003
 
-# Test rollback
+# Test rollback (local or disposable database only)
 make rollback
 
 # Verify rolled back
@@ -344,13 +344,12 @@ def downgrade() -> None:
 
 ### 1. Migrations before traffic
 
-Any Cloud Run deployment that consumes this DB must run `alembic upgrade head` before serving traffic. The Cloud Run Job pattern is the reference.
+Any deployment that consumes this DB needs the schema migrated first. The GitHub Actions `migrate` job (merge to `main`, Neon) is the only production path.
 
 **Production workflow:**
 ```
-1. pf-db Cloud Run Job: alembic upgrade head
-2. pf-svc-reference Cloud Run Service: starts receiving traffic
-3. pf-svc-income Cloud Run Service: starts receiving traffic
+1. pf-db: merge to main, migrate job runs alembic upgrade head on Neon
+2. pf-svc-reference, pf-svc-income and pf-svc-user: deploy and rely on the new schema
 ```
 
 ### 2. No application code
@@ -397,7 +396,7 @@ exchange_rate FLOAT
 
 ### 7. Always provide downgrade()
 
-Never leave `downgrade()` as `pass`. Every migration must be reversible.
+Never leave `downgrade()` as `pass`. Provide a downgrade that works on a local or disposable database. If it would drop or rewrite data, it must refuse when data exists (`RAISE EXCEPTION`, "no rows were changed") instead of destroying it.
 
 ```python
 # Wrong
@@ -409,7 +408,7 @@ def downgrade() -> None:
     op.execute("DROP TABLE new_table;")
 ```
 
-**Why:** Enables rollback in case of issues. Even if you "never" rollback, having the option is critical for production safety.
+**Why:** Enables a local schema round trip and keeps the revision chain testable. It is not a production rollback path: production is fixed forward (see [Rollback strategy](#rollback-strategy)).
 
 ## Testing migrations
 
@@ -428,7 +427,7 @@ make local-up-real
 # Get current revision
 docker exec -it pf-db-postgres psql -U pf_db -d pf_db -c "SELECT * FROM alembic_version;"
 
-# Rollback one migration
+# Roll back one migration (local or disposable database only)
 make rollback
 
 # Verify data still consistent
@@ -527,55 +526,38 @@ def upgrade() -> None:
 See [CI Guide](ci.md) for details on how migrations are validated in CI.
 
 **Quick summary:**
-1. PR runs `make check` (lint + migration-check)
+1. PR runs `alembic upgrade head` and `make migration-check` against a fresh PostgreSQL, then `make downgrade-check`, `make seed-real-check` and lint (`make check`)
 2. Merge to protected `main` after CI validation
-3. Migrations apply via `alembic upgrade head`
-4. `alembic check` verifies all migration files have corresponding DB versions
+3. The GitHub Actions `migrate` job applies `alembic upgrade head` to Neon
 
 ## Production deployment
 
-Migrations are applied via **Cloud Run Job** before services start:
+Migrations are applied by the GitHub Actions `migrate` job
+(`Apply migrations & seed database`, `needs: check`) on every merge to `main`. It is
+the only production migration path; there is no manual job. It validates the migration
+identity, runs `alembic upgrade head`, runs `make migration-check` and applies the base
+seed. The real seed is local only (`make seed-real`).
 
-```yaml
-# .github/workflows/deploy.yml (conceptual)
-jobs:
-  migrate:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Run migrations
-        run: |
-          gcloud run jobs execute pf-db-migrate \n            --region=us-central1 \n            --wait
-  
-  deploy-services:
-    needs: migrate
-    # ... deploy pf-svc-reference and pf-svc-income
-```
-
-The Cloud Run Job:
-1. Pulls the pf-db image
-2. Runs `alembic upgrade head`
-3. Exits (job completes)
-4. Services start receiving traffic
+Consumers deploy from their own repositories after the `migrate` run succeeds.
 
 ## Rollback strategy
 
-If a migration causes issues in production:
+Production is fixed forward. Never run `alembic downgrade` or `make rollback` against
+production; downgrades are for local or disposable databases only.
 
-**Option 1: Rollback via Alembic**
-```bash
-# SSH into Cloud Run Job container (or run locally against prod DB)
-alembic downgrade -1
-```
+**Destructive-downgrade policy:** a `downgrade()` that would drop or rewrite data
+refuses (`RAISE EXCEPTION`, "no rows were changed") when data exists. Migrations `0026`
+and `0027` do this and have no data-preserving path. `make downgrade-check` verifies the
+refusal in CI.
 
-**Option 2: Deploy a new "fix-forward" migration**
+**Fix forward:** if a migration causes issues in production, deploy a new migration
+that fixes it.
 ```python
 # alembic/versions/0004_fix_issue.py
 def upgrade() -> None:
     # Fix the issue introduced by 0003
     op.execute("ALTER TABLE example DROP COLUMN problematic_field;")
 ```
-
-**Best practice:** Prefer Option 2 (fix-forward) in production. Rollbacks can cause data loss.
 
 ## See also
 

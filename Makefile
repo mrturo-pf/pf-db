@@ -145,7 +145,8 @@ schema-apply: ## Apply combined DDL schema via docker exec (local dev only)
 	@echo "Schema applied."
 
 # ---------------------------------------------------------------------------
-# Migrations (Alembic — for CI and production Cloud Run Job)
+# Migrations (Alembic). Production migrations are applied by the GitHub Actions
+# `migrate` job to Neon. The targets below are local/disposable only.
 # ---------------------------------------------------------------------------
 .PHONY: migrate
 migrate: ## Apply all pending Alembic migrations (requires direct DB access)
@@ -158,6 +159,17 @@ rollback: ## Roll back the last applied migration
 .PHONY: migration-check
 migration-check: ## Fail if the DB is not at the latest migration head (CI)
 	@alembic current 2>&1 | grep -q "(head)" || { echo "ERROR: DB is not at migration head"; exit 1; }
+
+# Acceptance checks (IMP-044). CI and the owner run them; pf-agt-coder does not.
+# Each script builds its own loopback target (PF_ACCEPT_* variables, scratch database)
+# and never uses the .env DATABASE_URL.
+.PHONY: downgrade-check
+downgrade-check: ## Check the destructive-downgrade guards on a local scratch database (CI and owner only)
+	bash tests/acceptance/downgrade_guards.sh
+
+.PHONY: seed-real-check
+seed-real-check: ## Check the owner-aware real seed on a local scratch database (CI and owner only)
+	bash tests/acceptance/seed_real_owner.sh
 
 .PHONY: stamp
 stamp: ## Stamp the existing DB at head without re-running migrations
@@ -182,7 +194,8 @@ seed-test: seed-base ## Load test fixtures (runs seed-base first)
 
 .PHONY: seed-real
 seed-real: seed-base ## Load production-realistic data (runs seed-base first)
-	$(COMPOSE) exec -T db psql -U $(DB_USER) -d $(DB_NAME) -f /dev/stdin < db/04_seed_real.sql
+	$(COMPOSE) exec -T db psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 -c "INSERT INTO \"USR_USER\" (identity_uid, email, display_name, status) VALUES ('test-identity-uid-0001', 'test-user@example.invalid', 'Test User', 'ACTIVE') ON CONFLICT (identity_uid) DO NOTHING"
+	$(COMPOSE) exec -T db psql -U $(DB_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 --single-transaction -v seed_owner_uid=test-identity-uid-0001 -f /dev/stdin < db/04_seed_real.sql
 	@echo "Real seed applied."
 
 # ---------------------------------------------------------------------------

@@ -56,7 +56,30 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Remove nullable ownership columns and their indexes."""
+    """Remove nullable ownership columns, refusing if any owner value exists."""
+    counts = " UNION ALL ".join(
+        f'SELECT count("USER_ID") AS c FROM "{table_name}"'
+        for table_name in _OWNED_TABLES
+    )
+    op.execute(
+        f"""
+        DO $$
+        DECLARE
+            owned_values BIGINT;
+        BEGIN
+            SELECT sum(c) INTO owned_values FROM ({counts}) AS owned;
+            IF owned_values > 0 THEN
+                RAISE EXCEPTION
+                    'Cannot downgrade 0027: % non-null "USER_ID" value(s) exist '
+                    'in the user-owned income tables, and dropping the column '
+                    'would destroy the ownership data. Back up and resolve the '
+                    'ownership data manually (no rows were changed) and retry.',
+                    owned_values;
+            END IF;
+        END
+        $$
+        """
+    )
     for table_name in reversed(_OWNED_TABLES):
         constraint_name = f"fk_{table_name.lower()}_user_id"
         index_name = f"idx_{table_name.lower()}_user_id"
