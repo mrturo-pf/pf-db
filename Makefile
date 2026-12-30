@@ -265,5 +265,9 @@ identifier-check: ## Validate DDL identifier naming and length policy
 agent-role-check: ## Check the agent read role grants (no payroll or user table, no write)
 	python3 scripts/check_agent_read_role.py
 
+.PHONY: payroll-role-check
+payroll-role-check: ## Check the payroll runtime role grants (16 INC_ tables, no REF_ or USR_ table, no password)
+	python3 scripts/check_payroll_runtime_role.py
+
 .PHONY: check
-check: lint identifier-check agent-role-check ## Run all quality checks (lint, identifier policy, migration checks in CI)
+check: lint identifier-check agent-role-check payroll-role-check ## Run all quality checks (lint, identifier policy, migration checks in CI)
