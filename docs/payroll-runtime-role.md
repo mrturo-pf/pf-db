@@ -42,6 +42,12 @@ psql "$NEON_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/verify_payroll_runtim
 The script exports `PGSSLMODE=require` unless it is already set. A local test against a database without
 TLS must set `PGSSLMODE=disable` explicitly.
 
+The grants converge on sequences: besides granting `USAGE` and `SELECT`, the script revokes `UPDATE` from the
+group role on the sequences of the matrix, because older environments granted `ALL` on them. It revokes
+nothing else (no other privilege, object or role). Direct grants of the login role `pf_payroll_app` (for
+example the legacy direct `SELECT` on the summary view and `EXECUTE` on the refresh function) are left as
+they are: they are harmless, since they stay within the matrix. The revoke removes only grants made by the schema owner to the group: an `UPDATE` held through `PUBLIC`, by another grantor or directly by the login role is not converged, and the verification then fails closed naming the sequence. Revoke it by hand in that case.
+
 If `pf_payroll_app` does not exist, the script applies and verifies the group and prints the next step:
 the owner creates the login role with the attributes above, sets its password interactively (psql
 `\password pf_payroll_app`), and re-runs the script to add the membership.
@@ -70,7 +76,7 @@ secret version, and force new instances.
 
 ## Rollback
 
-The script never removes anything, not even after a failure: if it fails after the group role exists, it
+The script never removes a role or object, not even after a failure (its only revoke is `UPDATE` on the matrix sequences): if it fails after the group role exists, it
 prints that `pf_payroll_runtime` (`NOLOGIN`, matrix grants only) exists and points here. Remove it by
 hand, only after `pf-svc-income` uses another approved identity. The login role `pf_payroll_app` is never
 dropped by this procedure.
@@ -105,11 +111,12 @@ The rotation rollback above stays as it is.
 
 `make payroll-role-check` (part of `make check`) fails closed: every `GRANT`, `REVOKE` and
 `ALTER DEFAULT PRIVILEGES` statement in the script must match one of the approved exact shapes, each
-exactly once (so a wider privilege, `ALL TABLES IN SCHEMA`, a column-level grant, `WITH GRANT OPTION`,
+exactly once (the only approved `REVOKE` is `UPDATE` on the matrix sequences from the group role; any other
+`REVOKE`, a second copy or another grantee fails; so a wider privilege, `ALL TABLES IN SCHEMA`, a column-level grant, `WITH GRANT OPTION`,
 another membership or a duplicated statement fails), `INC_TABLES` must be assigned exactly once and list the 16 tables, a table
 must exist in `db/01_schema.sql`, no `REF_*` or `USR_*` table or `alembic_version` may be named, a
 password operand or connection string must not appear in the script, `ALTER ROLE`, `ALTER USER`,
 `ALTER GROUP`, `SET ROLE` and `SET SESSION AUTHORIZATION` must not appear, and the `CREATE ROLE`
 statement of the group role must carry exactly `NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`.
-The role-name and view-name constants, the sequence SQL definitions, the sequence grant statement and the
+The role-name and view-name constants, the sequence SQL definitions, the sequence grant and revoke statements and the
 loops that build the table lists are pinned verbatim, each exactly once. A new income table needs an explicit entry here and an approved matrix change.

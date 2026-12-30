@@ -30,6 +30,8 @@ SHAPES = {
     "refresh function": rf"GRANT EXECUTE ON FUNCTION public\.{Q}\$REFRESH_FUNCTION{Q}\(\) TO {Q}\$GROUP_ROLE{Q}",
     "sequences": r"GRANT USAGE, SELECT ON SEQUENCE %s TO %I",
     "membership": rf"GRANT {Q}\$GROUP_ROLE{Q} TO {Q}\$LOGIN_ROLE{Q}",
+    # The only REVOKE: converges older environments that granted ALL on the sequences (the grantee is pinned below).
+    "sequence revoke": r"REVOKE UPDATE ON SEQUENCE %s FROM %I",
 }
 # Lines that must each appear exactly once, verbatim.
 PINNED_LINES = (
@@ -39,6 +41,7 @@ PINNED_LINES = (
     'REFRESH_FUNCTION="INC_FN_REFRESH_PAY_SUMMARY"',
     "  FOR seq_oid IN $SEQUENCES_SQL LOOP",
     "    EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO %I', seq_oid::regclass, '$GROUP_ROLE');",
+    "    EXECUTE format('REVOKE UPDATE ON SEQUENCE %s FROM %I', seq_oid::regclass, '$GROUP_ROLE');",
 )
 # Blocks that must each appear exactly once, verbatim.
 NEXTVAL_DEF = r"""NEXTVAL_SQL="SELECT c.relname || '.' || a.attname AS col,
@@ -205,6 +208,13 @@ def self_test() -> None:
         good.replace("INC_PAYROLL ", ""),
         good + schema_usage,  # a duplicated approved grant is a failure, not an idempotent repeat
         good + PINNED_LINES[5] + "\n",  # a duplicated sequence grant
+        good + PINNED_LINES[6] + "\n",  # a duplicated sequence revoke
+        good.replace(PINNED_LINES[6] + "\n", ""),  # the sequence revoke missing
+        good.replace(PINNED_LINES[6], PINNED_LINES[6].replace("'$GROUP_ROLE'", "'x'")),  # revoke addressed to another role
+        good + "REVOKE USAGE ON SEQUENCE %s FROM %I;",  # another privilege on sequences
+        good + "REVOKE UPDATE ON SEQUENCE %s FROM x;",  # another grantee
+        good + 'REVOKE UPDATE ON TABLE $write_tables FROM \\"$GROUP_ROLE\\";',  # a table, not a sequence
+        good + "REVOKE ALL ON SEQUENCE %s FROM %I;",
         good.replace('REFRESH_FUNCTION="INC_FN_REFRESH_PAY_SUMMARY"', 'REFRESH_FUNCTION="INC_FN_OTHER"'),
         good + 'GROUP_ROLE="pf_payroll_runtime"\n',  # a pinned line twice
         good + 'LOGIN_ROLE="other"\n',  # a second assignment
