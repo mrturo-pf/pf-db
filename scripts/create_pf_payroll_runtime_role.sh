@@ -101,6 +101,7 @@ DECLARE seq_oid oid;
 BEGIN
   FOR seq_oid IN $SEQUENCES_SQL LOOP
     EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO %I', seq_oid::regclass, '$GROUP_ROLE');
+    EXECUTE format('REVOKE UPDATE ON SEQUENCE %s FROM %I', seq_oid::regclass, '$GROUP_ROLE');
   END LOOP;
 END
 \$\$;"
