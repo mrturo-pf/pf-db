@@ -3,12 +3,22 @@
 Status: approved
 Date: 2026-10-13
 Owner: `pf-db`
-Consumers: `pf-svc-reference`, `pf-svc-income`
+Consumers: `pf-svc-reference`, `pf-svc-income`, `pf-svc-user`
+
+Note: `pf-svc-user` is a consumer of the schema but is not yet covered by this
+approved budget. As of 2026-12-29 it creates a database engine per request
+without explicit pool limits, so its connections are bounded only by Cloud Run
+request concurrency, not by a pool, and its approved Cloud Run maximum is 2
+instances (read 2026-12-29). Three services at the approved pool target of 5
+would total 90 against the 80 budget (3 services × 2 revisions × 2 instances
+× 5 + 5 + 5 + 20). A capacity decision is pending and is tracked in step FU5 of
+the IMP-044 plan
+(`improvements/records/IMP-044-migration-downgrade-safety/plan.md`).
 
 ## Decision
 
 The PF ecosystem reserves an approved PostgreSQL connection budget of **80
-connections** for the two Cloud Run application services, the migration job,
+connections** for the two Cloud Run application services, the CI `migrate` job,
 operators, and operational headroom.
 
 Application services must use explicit pool limits. The approved target is:
@@ -30,7 +40,7 @@ Capacity approval must account for two revisions during a rollout:
 application connections:
   2 services × 2 revisions × 2 instances × 5 connections = 40
 
-migration job reservation: 5
+CI migrate job reservation: 5
 operator reservation:      5
 operational headroom:     20
 --------------------------------
@@ -52,8 +62,9 @@ Consuming services must:
 - avoid creating additional unbounded database engines or pools;
 - include the calculated upper bound in release evidence.
 
-The migration job must remain on-demand and reserve no more than five concurrent
-database connections under its approved configuration. Operator activity must
+The CI `migrate` job (GitHub Actions, `Apply migrations & seed database`) must
+remain on-demand and reserve no more than five concurrent database connections
+under its approved configuration. Operator activity must
 preserve the five-connection operator reservation.
 
 ## Release gate
